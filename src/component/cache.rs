@@ -249,6 +249,16 @@ pub(crate) async fn close_entry(
     Ok(())
 }
 
+/// Drops the entry, giving up its lookup and any obligation to insert.
+pub(crate) fn drop_entry(
+    s: &mut impl ComputeStore,
+    entry: Resource<api::Entry>,
+) -> wasmtime::Result<()> {
+    // The guest may have closed the entry already.
+    let _ = s.with_ctx(|ctx| ctx.sandbox.take_cache_entry(entry.into()));
+    Ok(())
+}
+
 pub(crate) async fn lookup<S: AsyncComputeStore>(
     s: &mut S,
     key: Vec<u8>,

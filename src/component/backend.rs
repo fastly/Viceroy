@@ -10,7 +10,6 @@ use {
     http::HeaderValue,
     http::Uri,
     hyper::http::uri::PathAndQuery,
-    std::mem::take,
     std::num::NonZeroUsize,
     std::time::Duration,
     wasmtime::component::{Resource, ResourceTable},
@@ -25,7 +24,7 @@ pub(crate) fn register_dynamic_backend(
     target: String,
     options: Resource<BackendBuilder>,
 ) -> Result<Resource<String>, types::Error> {
-    let options = take(table.get_mut(&options)?);
+    let options = table.delete(options)?;
 
     let name = prefix.as_str();
     let origin_name = target.as_str();
@@ -718,7 +717,7 @@ fn set_healthcheck(
     healthcheck: Resource<HealthcheckBuilder>,
 ) -> wasmtime::Result<()> {
     s.with_ctx(|ctx| {
-        let healthcheck = ctx.wasi_table.get(&healthcheck)?.clone();
+        let healthcheck = ctx.wasi_table.delete(healthcheck)?;
         ctx.wasi_table.get_mut(options)?.healthcheck = Some(healthcheck);
         Ok(())
     })
