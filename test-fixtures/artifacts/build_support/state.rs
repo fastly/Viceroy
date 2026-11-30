@@ -86,8 +86,8 @@ impl<'a> BuildState<'a> {
             if let Some(existing) = self.fixtures.insert(fixture.name.clone(), fixture) {
                 bail!(
                     "duplicate fixture found: {} and {}",
-                    &existing.src,
-                    &self.fixtures.get(&existing.name).unwrap().src
+                    existing.src,
+                    self.fixtures.get(&existing.name).unwrap().src
                 )
             }
         }

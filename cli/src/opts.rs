@@ -91,7 +91,7 @@ pub struct SharedArgs {
     /// when Viceroy is running as a server it will write the captured
     /// per-request profiles to the `guest-profiles` directory, and as a test
     /// runner it will write the captured profile to the `guest-profile.json`
-    /// file. These profiles can be viewed at https://profiler.firefox.com/.
+    /// file. These profiles can be viewed at <https://profiler.firefox.com/>.
     ///
     /// The `guest` option can be additionally configured as:
     ///
