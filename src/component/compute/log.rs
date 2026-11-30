@@ -34,7 +34,10 @@ impl log::HostEndpoint for ComponentCtx {
         &mut self,
         h: Resource<log::Endpoint>,
     ) -> Result<Resource<log::Endpoint>, wasmtime::Error> {
-        Ok(h)
+        // `h` is borrowed, and an endpoint is only a handle to the sandbox's endpoint, so the
+        // clone is a new owned resource for the same handle. Returning `h` itself hands back a
+        // borrow as an owned resource, which Wasmtime rejects.
+        Ok(Resource::new_own(h.rep()))
     }
 
     fn write(&mut self, h: Resource<log::Endpoint>, msg: Vec<u8>) {

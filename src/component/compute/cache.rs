@@ -350,8 +350,8 @@ impl api::HostEntry for ComponentCtx {
         .into())
     }
 
-    fn drop(&mut self, _entry: Resource<api::Entry>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, entry: Resource<api::Entry>) -> wasmtime::Result<()> {
+        shared::drop_entry(self, entry)
     }
 
     fn step(
