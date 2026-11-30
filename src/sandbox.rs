@@ -393,9 +393,9 @@ impl Sandbox {
             .ok_or(HandleError::InvalidBodyHandle(handle))
     }
 
-    /// Drop a [`Body`][crate::body::Body] from the [`Sandbox`], given its [`BodyHandle`][crate::wiggle_abi::types::BodyHandle].
+    /// Drop a [`Body`] from the [`Sandbox`], given its [`BodyHandle`].
     ///
-    /// Returns a [`HandleError`][crate::error::HandleError] if the handle is not associated with a body in the sandbox.
+    /// Returns a [`HandleError`] if the handle is not associated with a body in the sandbox.
     pub fn drop_body(&mut self, handle: BodyHandle) -> Result<(), HandleError> {
         self.async_items
             .get_mut(handle.into())
