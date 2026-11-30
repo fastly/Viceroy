@@ -3,11 +3,10 @@ use {
         component::{
             bindings::fastly::compute::{http_body, http_req, http_resp, http_types, types},
             compute::headers::get_names,
+            http_resp as shared,
         },
         error::Error,
         linking::{ComponentCtx, SandboxView},
-        sandbox::ViceroyResponseMetadata,
-        upstream,
     },
     cfg_if::cfg_if,
     http::{HeaderName, HeaderValue},
@@ -192,15 +191,7 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         max_len: u64,
     ) -> Result<Vec<u8>, types::Error> {
-        let parts = self.sandbox().response_parts(h.into())?;
-        let phrase = crate::http::get_reason_phrase(parts);
-        let len = u64::try_from(phrase.len()).unwrap();
-
-        if len > max_len {
-            Err(types::Error::BufferLen(len))
-        } else {
-            Ok(phrase.to_vec())
-        }
+        shared::get_reason_phrase(self, h, max_len)
     }
 
     fn append_header(
@@ -366,9 +357,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
     ) -> Result<http_types::HttpVersion, types::Error> {
-        let req = self.sandbox().response_parts(h.into())?;
-        let version = http_types::HttpVersion::try_from(req.version)?;
-        Ok(version)
+        shared::get_version(self, h)
     }
 
     fn set_version(
@@ -376,9 +365,7 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         version: http_types::HttpVersion,
     ) -> Result<(), types::Error> {
-        let req = self.sandbox_mut().response_parts_mut(h.into())?;
-        req.version = hyper::Version::from(version);
-        Ok(())
+        shared::set_version(self, h, version)
     }
 
     fn set_framing_headers_mode(
@@ -386,84 +373,42 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         mode: http_types::FramingHeadersMode,
     ) -> Result<(), types::Error> {
-        let normalized_mode = match mode {
-            http_types::FramingHeadersMode::Automatic => {
-                crate::wiggle_abi::types::FramingHeadersMode::Automatic
-            }
-            http_types::FramingHeadersMode::ManuallyFromHeaders => {
-                crate::wiggle_abi::types::FramingHeadersMode::ManuallyFromHeaders
-            }
-        };
-
-        let extensions = &mut self.sandbox_mut().response_parts_mut(h.into())?.extensions;
-
-        match extensions.get_mut::<ViceroyResponseMetadata>() {
-            None => {
-                extensions.insert(ViceroyResponseMetadata {
-                    framing_headers_mode: normalized_mode,
-                    // future note: at time of writing, this is the only field of
-                    // this structure, but there is an intention to add more fields.
-                    // When we do, and if/when an error appears, what you're looking
-                    // for is:
-                    // ..Default::default()
-                });
-            }
-            Some(vrm) => {
-                vrm.framing_headers_mode = normalized_mode;
-            }
-        }
-
-        Ok(())
+        shared::set_framing_headers_mode(self, h, mode)
     }
 
     fn set_http_keepalive_mode(
         &mut self,
-        _: Resource<http_resp::Response>,
+        resp: Resource<http_resp::Response>,
         mode: http_resp::KeepaliveMode,
     ) -> Result<(), types::Error> {
-        match mode {
-            http_resp::KeepaliveMode::NoKeepalive => {
-                Err(Error::NotAvailable("No Keepalive").into())
-            }
-            http_resp::KeepaliveMode::Automatic => Ok(()),
-        }
+        shared::set_http_keepalive_mode(self, resp, mode)
     }
 
     fn set_transport_cwnd_hint(
         &mut self,
-        h: Resource<http_resp::Response>,
-        _cwnd: u32,
+        resp: Resource<http_resp::Response>,
+        cwnd: u32,
     ) -> Result<(), types::Error> {
-        // only validate input (as a side effect of `response_parts`)
-        let _ = self.sandbox().response_parts(h.into())?;
-        Ok(())
+        shared::set_transport_cwnd_hint(self, resp, cwnd)
     }
 
     fn set_transport_cc_algo_hint(
         &mut self,
-        h: Resource<http_resp::Response>,
-        _algorithm: String,
+        resp: Resource<http_resp::Response>,
+        algorithm: String,
     ) -> Result<(), types::Error> {
-        // only validate input (as a side effect of `response_parts`)
-        let _ = self.sandbox().response_parts(h.into())?;
-        Ok(())
+        shared::set_transport_cc_algo_hint(self, resp, algorithm)
     }
 
     fn get_remote_ip_addr(
         &mut self,
         resp_handle: Resource<http_resp::Response>,
-    ) -> Option<http_resp::IpAddress> {
-        let resp = self.sandbox().response_parts(resp_handle.into()).unwrap();
-        let md = resp.extensions.get::<upstream::ConnMetadata>()?;
-
-        Some(md.remote_addr.ip().into())
+    ) -> Option<types::IpAddress> {
+        shared::get_remote_ip_addr(self, resp_handle).unwrap()
     }
 
     fn get_remote_port(&mut self, resp_handle: Resource<http_resp::Response>) -> Option<u16> {
-        let resp = self.sandbox().response_parts(resp_handle.into()).unwrap();
-        let md = resp.extensions.get::<upstream::ConnMetadata>()?;
-        let port = md.remote_addr.port();
-        Some(port)
+        shared::get_remote_port(self, resp_handle).unwrap()
     }
 
     fn drop(&mut self, _response: Resource<http_resp::Response>) -> wasmtime::Result<()> {

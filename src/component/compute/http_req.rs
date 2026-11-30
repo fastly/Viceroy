@@ -3,17 +3,16 @@ use {
         component::{
             bindings::fastly::compute::{http_body, http_req, http_resp, http_types, types},
             compute::headers::{get_names, get_values},
+            http_req::{self as shared, ExtraCacheOverrideDetails},
         },
         error::Error,
         linking::{ComponentCtx, SandboxView},
-        sandbox::ViceroyRequestMetadata,
     },
     http::{
-        Method, Uri,
+        Method,
         header::{HeaderName, HeaderValue},
         request::Request,
     },
-    std::time::Duration,
     wasmtime::component::Resource,
 };
 
@@ -170,24 +169,15 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         max_len: u64,
     ) -> Result<String, types::Error> {
-        let req = self.sandbox().request_parts(h.into())?;
-        let req_uri = &req.uri;
-        let res = req_uri.to_string();
-
-        if res.len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(u64::try_from(res.len()).unwrap()));
-        }
-
-        Ok(res)
+        shared::get_uri(self, h, max_len)
     }
 
     fn set_cache_override(
         &mut self,
-        _h: Resource<http_req::Request>,
-        _cache_override: http_req::CacheOverride,
+        h: Resource<http_req::Request>,
+        cache_override: http_req::CacheOverride,
     ) -> Result<(), types::Error> {
-        // For now, we ignore caching directives because we never cache anything
-        Ok(())
+        shared::set_cache_override(self, h, cache_override)
     }
 
     fn new(&mut self) -> Result<Resource<http_req::Request>, types::Error> {
@@ -343,18 +333,14 @@ impl http_req::HostRequest for ComponentCtx {
     }
 
     fn set_uri(&mut self, h: Resource<http_req::Request>, uri: String) -> Result<(), types::Error> {
-        let uri_ref = &mut self.sandbox_mut().request_parts_mut(h.into())?.uri;
-        *uri_ref = Uri::try_from(uri.as_bytes())?;
-        Ok(())
+        shared::set_uri(self, h, uri)
     }
 
     fn get_version(
         &mut self,
         h: Resource<http_req::Request>,
     ) -> Result<http_types::HttpVersion, types::Error> {
-        let req = self.sandbox().request_parts(h.into())?;
-        let version = http_types::HttpVersion::try_from(req.version)?;
-        Ok(version)
+        shared::get_version(self, h)
     }
 
     fn set_version(
@@ -362,9 +348,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         version: http_types::HttpVersion,
     ) -> Result<(), types::Error> {
-        let req = self.sandbox_mut().request_parts_mut(h.into())?;
-        req.version = hyper::Version::from(version);
-        Ok(())
+        shared::set_version(self, h, version)
     }
 
     fn set_auto_decompress_response(
@@ -372,27 +356,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         encodings: http_types::ContentEncodings,
     ) -> Result<(), types::Error> {
-        use crate::wiggle_abi::types;
-
-        // NOTE: We're going to hide this flag in the extensions of the request in order to decrease
-        // the book-keeping burden inside Sandbox. The flag will get picked up later, in `send_request`.
-        let extensions = &mut self.sandbox_mut().request_parts_mut(h.into())?.extensions;
-
-        let encodings = types::ContentEncodings::try_from(encodings.as_array()[0])?;
-
-        match extensions.get_mut::<ViceroyRequestMetadata>() {
-            None => {
-                extensions.insert(ViceroyRequestMetadata {
-                    auto_decompress_encodings: encodings,
-                    ..Default::default()
-                });
-            }
-            Some(vrm) => {
-                vrm.auto_decompress_encodings = encodings;
-            }
-        }
-
-        Ok(())
+        shared::set_auto_decompress_response(self, h, encodings)
     }
 
     async fn redirect_to_websocket_proxy(
@@ -400,9 +364,7 @@ impl http_req::HostRequest for ComponentCtx {
         handle: Resource<http_req::Request>,
         backend: Resource<String>,
     ) -> Result<(), types::Error> {
-        let backend = self.wasi_table.get(&backend).unwrap();
-        crate::component::http_req::redirect_to_websocket_proxy(&mut self.sandbox, handle, backend)
-            .await
+        shared::redirect_to_websocket_proxy(self, handle, backend).await
     }
 
     fn set_framing_headers_mode(
@@ -410,30 +372,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         mode: http_types::FramingHeadersMode,
     ) -> Result<(), types::Error> {
-        let normalized_mode = match mode {
-            http_types::FramingHeadersMode::Automatic => {
-                crate::wiggle_abi::types::FramingHeadersMode::Automatic
-            }
-            http_types::FramingHeadersMode::ManuallyFromHeaders => {
-                crate::wiggle_abi::types::FramingHeadersMode::ManuallyFromHeaders
-            }
-        };
-
-        let extensions = &mut self.sandbox_mut().request_parts_mut(h.into())?.extensions;
-
-        match extensions.get_mut::<ViceroyRequestMetadata>() {
-            None => {
-                extensions.insert(ViceroyRequestMetadata {
-                    framing_headers_mode: normalized_mode,
-                    ..Default::default()
-                });
-            }
-            Some(vrm) => {
-                vrm.framing_headers_mode = normalized_mode;
-            }
-        }
-
-        Ok(())
+        shared::set_framing_headers_mode(self, h, mode)
     }
 
     async fn redirect_to_grip_proxy(
@@ -441,9 +380,7 @@ impl http_req::HostRequest for ComponentCtx {
         req_handle: Resource<http_req::Request>,
         backend: Resource<String>,
     ) -> Result<(), types::Error> {
-        let backend = self.wasi_table.get(&backend).unwrap();
-        crate::component::http_req::redirect_to_grip_proxy(&mut self.sandbox, req_handle, backend)
-            .await
+        shared::redirect_to_grip_proxy(self, req_handle, backend).await
     }
 
     fn drop(&mut self, _request: Resource<http_req::Request>) -> wasmtime::Result<()> {
@@ -451,17 +388,9 @@ impl http_req::HostRequest for ComponentCtx {
     }
 }
 
-/// Additional fields in CacheOverride. These aren't exposed directly as record fields, only via
-/// resource getters/setters, so they can be extended.
-#[derive(Default)]
-pub struct ExtraCacheOverrideDetails {
-    lookup_timeout: Option<Duration>,
-}
-
 impl http_req::HostExtraCacheOverrideDetails for ComponentCtx {
     fn new(&mut self) -> wasmtime::Result<Resource<ExtraCacheOverrideDetails>> {
-        let resource = self.wasi_table.push(ExtraCacheOverrideDetails::default())?;
-        Ok(resource)
+        shared::new_extra_cache_override_details(self)
     }
 
     fn set_lookup_timeout(
@@ -469,14 +398,11 @@ impl http_req::HostExtraCacheOverrideDetails for ComponentCtx {
         handle: Resource<ExtraCacheOverrideDetails>,
         timeout_ms: u32,
     ) -> wasmtime::Result<()> {
-        self.wasi_table.get_mut(&handle)?.lookup_timeout =
-            Some(Duration::from_millis(timeout_ms as u64));
-        Ok(())
+        shared::set_lookup_timeout(self, handle, timeout_ms)
     }
 
     fn drop(&mut self, h: Resource<ExtraCacheOverrideDetails>) -> wasmtime::Result<()> {
-        self.wasi_table.delete(h)?;
-        Ok(())
+        shared::drop_extra_cache_override_details(self, h)
     }
 }
 

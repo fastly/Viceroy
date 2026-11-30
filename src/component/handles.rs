@@ -19,16 +19,6 @@ macro_rules! resource_impl {
 }
 
 resource_impl!(
-    ConfigStoreHandle,
-    crate::component::bindings::fastly::compute::config_store::Store
-);
-
-resource_impl!(
-    DictionaryHandle,
-    crate::component::bindings::fastly::compute::dictionary::Dictionary
-);
-
-resource_impl!(
     AsyncItemHandle,
     crate::component::bindings::fastly::compute::async_io::Pollable
 );
@@ -79,21 +69,6 @@ resource_impl!(
 );
 
 resource_impl!(
-    KvStoreHandle,
-    crate::component::bindings::fastly::compute::kv_store::Store
-);
-
-resource_impl!(
-    SecretStoreHandle,
-    crate::component::bindings::fastly::compute::secret_store::Store
-);
-
-resource_impl!(
-    SecretHandle,
-    crate::component::bindings::fastly::compute::secret_store::Secret
-);
-
-resource_impl!(
     CacheHandle,
     crate::component::bindings::fastly::compute::cache::Entry
 );
@@ -101,21 +76,6 @@ resource_impl!(
 resource_impl!(
     CacheBusyHandle,
     crate::component::bindings::fastly::compute::cache::PendingEntry
-);
-
-resource_impl!(
-    CacheReplaceHandle,
-    crate::component::bindings::fastly::compute::cache::ReplaceEntry
-);
-
-resource_impl!(
-    HttpCacheHandle,
-    crate::component::bindings::fastly::compute::http_cache::Entry
-);
-
-resource_impl!(
-    AclHandle,
-    crate::component::bindings::fastly::compute::acl::Acl
 );
 
 resource_impl!(

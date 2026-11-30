@@ -1,59 +1,95 @@
-use {crate::component::bindings::fastly::compute::types, crate::sandbox::Sandbox};
+//! The `fastly:compute/erl` hostcalls, written once over [`ComputeStore`].
+//!
+//! Viceroy doesn't limit rates: counters count nothing and penalty boxes hold no one.
+
+use {
+    crate::component::{
+        bindings::fastly::compute::types,
+        bridge::{AsyncComputeStore, ComputeStore},
+    },
+    wasmtime::component::Resource,
+};
+
+/// Opens a rate counter or penalty box, which is its name in the resource table.
+pub(crate) fn open(
+    s: &mut impl ComputeStore,
+    name: String,
+) -> Result<Resource<String>, types::OpenError> {
+    Ok(s.with_ctx(|ctx| ctx.wasi_table.push(name).unwrap()))
+}
+
+pub(crate) fn get_name(s: &mut impl ComputeStore, h: Resource<String>) -> wasmtime::Result<String> {
+    Ok(s.get_resource(&h)?)
+}
+
+pub(crate) fn drop_name(s: &mut impl ComputeStore, h: Resource<String>) -> wasmtime::Result<()> {
+    s.with_ctx(|ctx| ctx.wasi_table.delete(h))?;
+    Ok(())
+}
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn check_rate(
-    _sandbox: &mut Sandbox,
-    _rc: &str,
+pub(crate) async fn check_rate(
+    s: &mut impl AsyncComputeStore,
+    rc: Resource<String>,
     _entry: String,
     _delta: u32,
     _window: u32,
     _limit: u32,
-    _pb: &str,
+    pb: Resource<String>,
     _ttl: u32,
 ) -> Result<bool, types::Error> {
-    Ok(false)
+    s.with_ctx(|ctx| {
+        ctx.wasi_table.get(&rc)?;
+        ctx.wasi_table.get(&pb)?;
+        Ok(false)
+    })
 }
 
-pub(crate) fn ratecounter_increment(
-    _sandbox: &mut Sandbox,
-    _rc: &str,
+pub(crate) async fn increment(
+    s: &mut impl AsyncComputeStore,
+    rc: Resource<String>,
     _entry: String,
     _delta: u32,
 ) -> Result<(), types::Error> {
+    s.get_resource(&rc)?;
     Ok(())
 }
 
-pub(crate) fn ratecounter_lookup_rate(
-    _sandbox: &mut Sandbox,
-    _rc: &str,
+pub(crate) async fn lookup_rate(
+    s: &mut impl AsyncComputeStore,
+    rc: Resource<String>,
     _entry: String,
     _window: u32,
 ) -> Result<u32, types::Error> {
+    s.get_resource(&rc)?;
     Ok(0)
 }
 
-pub(crate) fn ratecounter_lookup_count(
-    _sandbox: &mut Sandbox,
-    _rc: &str,
+pub(crate) async fn lookup_count(
+    s: &mut impl AsyncComputeStore,
+    rc: Resource<String>,
     _entry: String,
     _duration: u32,
 ) -> Result<u32, types::Error> {
+    s.get_resource(&rc)?;
     Ok(0)
 }
 
-pub(crate) fn penaltybox_add(
-    _sandbox: &mut Sandbox,
-    _pb: &str,
+pub(crate) async fn add(
+    s: &mut impl AsyncComputeStore,
+    pb: Resource<String>,
     _entry: String,
     _ttl: u32,
 ) -> Result<(), types::Error> {
+    s.get_resource(&pb)?;
     Ok(())
 }
 
-pub(crate) fn penaltybox_has(
-    _sandbox: &mut Sandbox,
-    _pb: &str,
+pub(crate) async fn has(
+    s: &mut impl AsyncComputeStore,
+    pb: Resource<String>,
     _entry: String,
 ) -> Result<bool, types::Error> {
+    s.get_resource(&pb)?;
     Ok(false)
 }

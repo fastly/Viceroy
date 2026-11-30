@@ -1,40 +1,30 @@
 use {
     crate::component::bindings::fastly::compute::{config_store, types},
-    crate::linking::{ComponentCtx, SandboxView},
-    crate::wiggle_abi::types::{ConfigStoreHandle, DictionaryHandle},
+    crate::config::LoadedDictionary,
+    crate::linking::ComponentCtx,
     wasmtime::component::Resource,
 };
 
+// The store is in the resource table, and freed when the guest drops it.
 impl config_store::HostStore for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<config_store::Store>, types::OpenError> {
-        let handle = self.sandbox_mut().dictionary_handle(name.as_str())?;
-        let handle = ConfigStoreHandle::from(u32::from(handle));
-        Ok(handle.into())
+    fn open(&mut self, name: String) -> Result<Resource<LoadedDictionary>, types::OpenError> {
+        let dict = self.sandbox.load_dictionary(&name)?;
+        self.wasi_table
+            .push(dict)
+            .map_err(|_| types::OpenError::LimitExceeded)
     }
 
     fn get(
         &mut self,
-        store: Resource<config_store::Store>,
+        store: Resource<LoadedDictionary>,
         name: String,
         max_len: u64,
     ) -> Result<Option<String>, types::Error> {
-        let handle = DictionaryHandle::from(store.rep());
-        let dict = &self.sandbox().dictionary(handle)?.contents;
-
-        let item = if let Some(item) = dict.get(&name) {
-            item
-        } else {
-            return Ok(None);
-        };
-
-        if item.len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(u64::try_from(item.len()).unwrap()));
-        }
-
-        Ok(Some(item.clone()))
+        crate::component::dictionary::get_item(self.wasi_table.get(&store)?, &name, max_len)
     }
 
-    fn drop(&mut self, _store: Resource<config_store::Store>) -> wasmtime::Result<()> {
+    fn drop(&mut self, store: Resource<LoadedDictionary>) -> wasmtime::Result<()> {
+        self.wasi_table.delete(store)?;
         Ok(())
     }
 }
