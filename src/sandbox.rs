@@ -22,6 +22,8 @@ use crate::linking::Limiter;
 use crate::object_store::KvStoreError;
 use crate::wiggle_abi::types::{CacheBusyHandle, CacheHandle, FramingHeadersMode};
 
+pub(crate) use self::downstream::{PendingHandoff, ReservedHandoff};
+
 use {
     self::downstream::DownstreamResponseState,
     crate::{
@@ -29,7 +31,7 @@ use {
         acl::Acl,
         body::Body,
         config::{Backend, Backends, Dictionaries, LoadedDictionary},
-        downstream::{DownstreamMetadata, DownstreamRequest},
+        downstream::{DownstreamMetadata, DownstreamRequest, DownstreamResponse},
         error::{Error, HandleError},
         handoff::HandoffInfo,
         logging::LogEndpoint,
@@ -279,6 +281,18 @@ impl Sandbox {
         &mut self,
         redirect_info: HandoffInfo,
     ) -> Result<(), Error> {
+        let pending = self.start_redirect_to_pushpin(redirect_info)?;
+        self.finish_handoff(pending).await
+    }
+
+    /// Like [`Self::redirect_downstream_to_pushpin`], without waiting.
+    ///
+    /// If the response channel is full, this gives back a `PendingHandoff` to wait on without the
+    /// sandbox, and then pass to [`Self::complete_handoff`].
+    pub(crate) fn start_redirect_to_pushpin(
+        &mut self,
+        redirect_info: HandoffInfo,
+    ) -> Result<Option<PendingHandoff>, Error> {
         if !self.downstream_resp.is_unsent() {
             return Err(Error::DownstreamRespSending);
         }
@@ -295,8 +309,7 @@ impl Sandbox {
         }
 
         self.downstream_resp
-            .redirect_to_pushpin(redirect_info)
-            .await
+            .hand_off(DownstreamResponse::HandoffToPushpin(redirect_info))
     }
 
     /// Redirect the downstream request to a backend.
@@ -312,6 +325,18 @@ impl Sandbox {
         &mut self,
         redirect_info: HandoffInfo,
     ) -> Result<(), Error> {
+        let pending = self.start_redirect_to_backend(redirect_info)?;
+        self.finish_handoff(pending).await
+    }
+
+    /// Like [`Self::redirect_downstream_to_backend`], without waiting.
+    ///
+    /// If the response channel is full, this gives back a `PendingHandoff` to wait on without the
+    /// sandbox, and then pass to [`Self::complete_handoff`].
+    pub(crate) fn start_redirect_to_backend(
+        &mut self,
+        redirect_info: HandoffInfo,
+    ) -> Result<Option<PendingHandoff>, Error> {
         if !self.downstream_resp.is_unsent() {
             return Err(Error::DownstreamRespSending);
         }
@@ -325,8 +350,23 @@ impl Sandbox {
         }
 
         self.downstream_resp
-            .redirect_to_backend(redirect_info)
-            .await
+            .hand_off(DownstreamResponse::HandoffToBackend(redirect_info))
+    }
+
+    /// Completes a handoff once the `PendingHandoff` a `start_redirect_to_*` gave back has room.
+    pub(crate) fn complete_handoff(&mut self, reserved: ReservedHandoff) -> Result<(), Error> {
+        self.downstream_resp.complete_handoff(reserved)
+    }
+
+    /// Waits for room for `pending`, if any, and completes the handoff.
+    async fn finish_handoff(&mut self, pending: Option<PendingHandoff>) -> Result<(), Error> {
+        match pending {
+            Some(pending) => {
+                let reserved = pending.reserve().await;
+                self.complete_handoff(reserved)
+            }
+            None => Ok(()),
+        }
     }
 
     /// Ensure the downstream response sender is closed, and send the provided response if it
@@ -666,6 +706,11 @@ impl Sandbox {
         self.acl_handles.get(handle).map(Arc::clone)
     }
 
+    /// The ACL `name`, without giving it a handle.
+    pub(crate) fn acl_by_name(&self, name: &str) -> Option<&Arc<Acl>> {
+        self.ctx.acls().get_acl(name)
+    }
+
     // ----- Backends API -----
 
     /// Get the collection of static backends.
@@ -727,9 +772,14 @@ impl Sandbox {
 
     /// Look up a dictionary-handle by name.
     pub fn dictionary_handle(&mut self, name: &str) -> Result<DictionaryHandle, Error> {
+        let loaded = self.load_dictionary(name)?;
+        Ok(self.loaded_dictionaries.push(loaded))
+    }
+
+    /// Load the dictionary `name`.
+    pub fn load_dictionary(&self, name: &str) -> Result<LoadedDictionary, Error> {
         if let Some(dict) = self.dictionaries().get(name) {
-            let loaded = dict.load().map_err(|err| Error::Other(err.into()))?;
-            Ok(self.loaded_dictionaries.push(loaded))
+            dict.load().map_err(|err| Error::Other(err.into()))
         } else {
             Err(Error::DictionaryError(
                 crate::wiggle_abi::DictionaryError::UnknownDictionary(name.to_owned()),
@@ -1130,44 +1180,40 @@ impl Sandbox {
             .push(Some(AsyncItem::PendingCache(Box::new(task))))
     }
 
+    /// The pending cache operation `handle`, shared: it stays in the sandbox.
+    pub(crate) fn pending_cache_task(
+        &self,
+        handle: CacheHandle,
+    ) -> Result<PendingCacheTask, HandleError> {
+        self.async_items
+            .get(handle.into())
+            .and_then(Option::as_ref)
+            .and_then(AsyncItem::as_pending_cache)
+            .cloned()
+            .ok_or(HandleError::InvalidCacheHandle(handle))
+    }
+
     /// Get mutable access to a cache entry, which may require blocking until the entry is
     /// available.
     pub(crate) async fn cache_entry_mut(
         &mut self,
         handle: CacheHandle,
-    ) -> Result<&mut CacheEntry, HandleError> {
-        self.async_items
-            .get_mut(handle.into())
-            .and_then(Option::as_mut)
-            .and_then(AsyncItem::as_pending_cache_mut)
-            .map(PendingCacheTask::as_mut)
-            .ok_or(HandleError::InvalidCacheHandle(handle))?
-            .await
-            .as_mut()
-            .map_err(|e| {
-                tracing::error!("in completion of cache lookup: {e}");
-                HandleError::InvalidCacheHandle(handle)
-            })
+    ) -> Result<tokio::sync::MappedMutexGuard<'_, CacheEntry>, HandleError> {
+        let task = self
+            .async_items
+            .get(handle.into())
+            .and_then(Option::as_ref)
+            .and_then(AsyncItem::as_pending_cache)
+            .ok_or(HandleError::InvalidCacheHandle(handle))?;
+        lock_cache_entry(task.lock().await, handle)
     }
 
-    /// Get immutable access to a cache entry, which may require blocking until the entry is
-    /// available.
+    /// Get access to a cache entry, which may require blocking until the entry is available.
     pub(crate) async fn cache_entry(
         &mut self,
         handle: CacheHandle,
-    ) -> Result<&CacheEntry, HandleError> {
-        self.async_items
-            .get_mut(handle.into())
-            .and_then(Option::as_mut)
-            .and_then(AsyncItem::as_pending_cache_mut)
-            .map(PendingCacheTask::as_mut)
-            .ok_or(HandleError::InvalidCacheHandle(handle))?
-            .await
-            .as_ref()
-            .map_err(|e| {
-                tracing::error!("in completion of cache lookup: {e}");
-                HandleError::InvalidCacheHandle(handle)
-            })
+    ) -> Result<tokio::sync::MappedMutexGuard<'_, CacheEntry>, HandleError> {
+        self.cache_entry_mut(handle).await
     }
 
     /// Take ownership of a `CacheEntry` given its handle.
@@ -1680,4 +1726,20 @@ impl From<CacheBusyHandle> for CacheHandle {
         let raw: u32 = h.into();
         CacheHandle::from(raw)
     }
+}
+
+/// The entry in a locked, completed cache lookup, or an error if the lookup failed.
+pub(crate) fn lock_cache_entry(
+    guard: tokio::sync::MutexGuard<'_, PeekableTask<CacheEntry>>,
+    handle: CacheHandle,
+) -> Result<tokio::sync::MappedMutexGuard<'_, CacheEntry>, HandleError> {
+    tokio::sync::MutexGuard::try_map(guard, |task| match task.get_mut() {
+        Some(Ok(entry)) => Some(entry),
+        Some(Err(e)) => {
+            tracing::error!("in completion of cache lookup: {e}");
+            None
+        }
+        None => None,
+    })
+    .map_err(|_| HandleError::InvalidCacheHandle(handle))
 }

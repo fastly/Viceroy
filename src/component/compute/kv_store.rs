@@ -4,8 +4,8 @@ use {
         kv_store::{self, InsertMode},
         types,
     },
+    crate::component::kv_store as shared,
     crate::{
-        error::Error,
         linking::{ComponentCtx, SandboxView},
         object_store::ObjectKey,
         sandbox::{
@@ -21,18 +21,14 @@ use {
     wasmtime_wasi_io::IoView,
 };
 
-pub struct Entry {
-    body: Option<Resource<http_body::Body>>,
-    metadata: Option<String>,
-    generation: u64,
-}
+pub use crate::component::kv_store::Entry;
 
 impl kv_store::HostEntry for ComponentCtx {
     fn take_body(
         &mut self,
         rep: wasmtime::component::Resource<kv_store::Entry>,
     ) -> Option<Resource<http_body::Body>> {
-        self.table().get_mut(&rep).unwrap().body.take()
+        shared::take_body(self, rep).unwrap()
     }
 
     fn metadata(
@@ -40,28 +36,18 @@ impl kv_store::HostEntry for ComponentCtx {
         rep: wasmtime::component::Resource<kv_store::Entry>,
         max_len: u64,
     ) -> Result<Option<String>, types::Error> {
-        let res = self.table().get(&rep).unwrap();
-        let Some(md) = res.metadata.as_ref() else {
-            return Ok(None);
-        };
-
-        if md.len() > max_len as usize {
-            return Err(types::Error::BufferLen(md.len() as u64));
-        }
-
-        Ok(self.table().get_mut(&rep)?.metadata.take())
+        shared::metadata(self, rep, max_len)
     }
 
     fn generation(&mut self, rep: wasmtime::component::Resource<kv_store::Entry>) -> u64 {
-        self.table().get(&rep).unwrap().generation
+        shared::generation(self, rep).unwrap()
     }
 
     fn drop(
         &mut self,
         rep: wasmtime::component::Resource<kv_store::Entry>,
     ) -> wasmtime::Result<()> {
-        self.table().delete(rep)?;
-        Ok(())
+        shared::drop_entry(self, rep)
     }
 }
 
@@ -82,20 +68,7 @@ impl kv_store::Host for ComponentCtx {
             .await?;
 
         match resp {
-            Ok(Some(value)) => {
-                let lr = kv_store::Entry {
-                    body: Some(self.sandbox_mut().insert_body(value.body.into()).into()),
-                    metadata: match value.metadata_len {
-                        0 => None,
-                        _ => Some(value.metadata),
-                    },
-                    generation: value.generation,
-                };
-
-                let res = self.table().push(lr)?;
-
-                Ok(Ok(Some(res)))
-            }
+            Ok(Some(value)) => Ok(Ok(Some(self.table().push(Entry::from(value))?))),
             Ok(None) => Ok(Ok(None)),
             Err(e) => Ok(Err(e.into())),
         }
@@ -161,46 +134,15 @@ impl kv_store::Host for ComponentCtx {
 
 impl kv_store::HostStore for ComponentCtx {
     fn open(&mut self, name: String) -> Result<Resource<kv_store::Store>, types::OpenError> {
-        if self
-            .sandbox()
-            .kv_store()
-            .store_exists(&name)
-            .map_err(Error::ObjectStoreError)?
-        {
-            let h = self.sandbox_mut().kv_store_handle(&name);
-            Ok(h.into())
-        } else {
-            Err(types::OpenError::NotFound)
-        }
+        shared::open(self, name)
     }
 
     async fn lookup(
         &mut self,
         store: Resource<kv_store::Store>,
         key: String,
-    ) -> Result<Option<Resource<kv_store::Entry>>, kv_store::KvError> {
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
-        let value = self
-            .sandbox
-            .obj_lookup(store.clone(), ObjectKey::new(key)?)?;
-
-        match value {
-            Some(value) => {
-                let lr = kv_store::Entry {
-                    body: Some(self.sandbox_mut().insert_body(value.body.into()).into()),
-                    metadata: match value.metadata_len {
-                        0 => None,
-                        _ => Some(value.metadata),
-                    },
-                    generation: value.generation,
-                };
-
-                let res = self.table().push(lr)?;
-
-                Ok(Some(res))
-            }
-            None => Ok(None),
-        }
+    ) -> Result<Option<Resource<Entry>>, kv_store::KvError> {
+        shared::lookup(self, store, key).await
     }
 
     async fn lookup_async(
@@ -208,7 +150,7 @@ impl kv_store::HostStore for ComponentCtx {
         store: Resource<kv_store::Store>,
         key: String,
     ) -> Result<Resource<kv_store::PendingLookup>, types::Error> {
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
+        let store = self.wasi_table.get(&store).unwrap();
         // just create a future that's already ready
         let fut = futures::future::ok(self.sandbox.obj_lookup(store.clone(), ObjectKey::new(key)?));
         let task = PeekableTask::spawn(fut).await;
@@ -225,38 +167,7 @@ impl kv_store::HostStore for ComponentCtx {
         body_handle: Resource<kv_store::Body>,
         options: kv_store::InsertOptions,
     ) -> Result<(), kv_store::KvError> {
-        let body = self
-            .sandbox_mut()
-            .take_body(body_handle.into())?
-            .read_into_vec()
-            .await?;
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
-
-        let mode = match options.mode {
-            InsertMode::Overwrite => KvInsertMode::Overwrite,
-            InsertMode::Add => KvInsertMode::Add,
-            InsertMode::Append => KvInsertMode::Append,
-            InsertMode::Prepend => KvInsertMode::Prepend,
-        };
-
-        let meta = options.metadata;
-        let igm = options.if_generation_match;
-
-        let ttl = options
-            .time_to_live_sec
-            .map(|time_to_live_sec| std::time::Duration::from_secs(time_to_live_sec as u64));
-
-        self.sandbox.kv_insert(
-            store.clone(),
-            ObjectKey::new(key)?,
-            body,
-            Some(mode),
-            igm,
-            meta,
-            ttl,
-        )?;
-
-        Ok(())
+        shared::insert(self, store, key, body_handle, options).await
     }
 
     async fn insert_async(
@@ -271,7 +182,7 @@ impl kv_store::HostStore for ComponentCtx {
             .take_body(body_handle.into())?
             .read_into_vec()
             .await?;
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
+        let store = self.wasi_table.get(&store).unwrap();
 
         let mode = match options.mode {
             InsertMode::Overwrite => KvInsertMode::Overwrite,
@@ -308,11 +219,7 @@ impl kv_store::HostStore for ComponentCtx {
         store: Resource<kv_store::Store>,
         key: String,
     ) -> Result<bool, kv_store::KvError> {
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
-        let res = self
-            .sandbox
-            .kv_delete(store.clone(), ObjectKey::new(key)?)?;
-        Ok(res)
+        shared::delete(self, store, key).await
     }
 
     async fn delete_async(
@@ -320,7 +227,7 @@ impl kv_store::HostStore for ComponentCtx {
         store: Resource<kv_store::Store>,
         key: String,
     ) -> Result<Resource<kv_store::PendingDelete>, types::Error> {
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
+        let store = self.wasi_table.get(&store).unwrap();
         // just create a future that's already ready
         let fut = futures::future::ok(self.sandbox.kv_delete(store.clone(), ObjectKey::new(key)?));
         let task = PeekableTask::spawn(fut).await;
@@ -334,15 +241,8 @@ impl kv_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<kv_store::Store>,
         options: kv_store::ListOptions,
-    ) -> Result<Resource<kv_store::PendingList>, kv_store::KvError> {
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
-
-        let cursor = options.cursor;
-        let prefix = options.prefix;
-        let limit = options.limit;
-
-        let value = self.sandbox.kv_list(store.clone(), cursor, prefix, limit)?;
-        Ok(self.sandbox_mut().insert_body(value.into()).into())
+    ) -> Result<Resource<kv_store::Body>, kv_store::KvError> {
+        shared::list(self, store, options).await
     }
 
     async fn list_async(
@@ -350,7 +250,7 @@ impl kv_store::HostStore for ComponentCtx {
         store: Resource<kv_store::Store>,
         options: kv_store::ListOptions,
     ) -> Result<Resource<kv_store::PendingList>, types::Error> {
-        let store = self.sandbox.get_kv_store_key(store.into()).unwrap();
+        let store = self.wasi_table.get(&store).unwrap();
 
         let cursor = options.cursor;
         let prefix = options.prefix;
@@ -364,8 +264,8 @@ impl kv_store::HostStore for ComponentCtx {
         Ok(KvStoreListHandle::from(handle).into())
     }
 
-    fn drop(&mut self, _store: Resource<kv_store::Store>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, store: Resource<kv_store::Store>) -> wasmtime::Result<()> {
+        shared::drop_store(self, store)
     }
 }
 

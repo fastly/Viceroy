@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::cache::CacheEntry;
@@ -126,22 +127,51 @@ impl PendingDownstreamReqTask {
 }
 
 /// An async item, waiting for a cache lookup to complete.
-#[derive(Debug)]
-pub struct PendingCacheTask(PeekableTask<CacheEntry>);
+///
+/// The entry stays in its slot while hostcalls use it. A hostcall clones the handle, lets go of
+/// the store, and locks the entry for as long as it uses it, so that a hostcall that is cancelled
+/// leaves the entry where it was.
+#[derive(Clone, Debug)]
+pub struct PendingCacheTask(Arc<tokio::sync::Mutex<PeekableTask<CacheEntry>>>);
 impl PendingCacheTask {
     pub fn new(t: PeekableTask<CacheEntry>) -> PendingCacheTask {
-        PendingCacheTask(t)
-    }
-    pub fn task(self) -> PeekableTask<CacheEntry> {
-        self.0
+        PendingCacheTask(Arc::new(tokio::sync::Mutex::new(t)))
     }
 
-    /// Get a mutable reference to the CacheEntry, possibly blocking until it becomes available.
-    pub async fn as_mut(&mut self) -> &mut Result<CacheEntry, Error> {
-        self.0.await_ready().await;
-        self.0
-            .get_mut()
-            .expect("internal error: PeekableTask was not ready after AwaitReady")
+    /// Waits for the lookup to complete and returns its result.
+    ///
+    /// Another holder of this task that is still using the entry finishes first.
+    pub async fn recv(self) -> Result<CacheEntry, Error> {
+        match Arc::try_unwrap(self.0) {
+            Ok(task) => task.into_inner().recv().await,
+            Err(shared) => {
+                let mut task = shared.lock().await;
+                task.await_ready().await;
+                std::mem::replace(
+                    &mut *task,
+                    PeekableTask::Complete(Err(anyhow!("cache entry was closed").into())),
+                )
+                .recv()
+                .await
+            }
+        }
+    }
+
+    /// Locks the entry, waiting for the lookup to complete.
+    ///
+    /// The lock is held only by the returned guard, so dropping the future, or the guard, leaves
+    /// the entry in place.
+    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, PeekableTask<CacheEntry>> {
+        let mut task = self.0.lock().await;
+        task.await_ready().await;
+        task
+    }
+
+    /// Like [`PendingCacheTask::lock`], with a guard that owns its reference to the task.
+    pub async fn lock_owned(self) -> tokio::sync::OwnedMutexGuard<PeekableTask<CacheEntry>> {
+        let mut task = self.0.lock_owned().await;
+        task.await_ready().await;
+        task
     }
 }
 
@@ -342,7 +372,7 @@ impl AsyncItem {
             Self::PendingKvInsert(req) => req.0.await_ready().await,
             Self::PendingKvDelete(req) => req.0.await_ready().await,
             Self::PendingKvList(req) => req.0.await_ready().await,
-            Self::PendingCache(req) => req.0.await_ready().await,
+            Self::PendingCache(req) => req.0.lock().await.await_ready().await,
             Self::Ready => (),
         }
     }
