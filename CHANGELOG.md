@@ -1,4 +1,4 @@
-## Unreleased
+## 0.23.0 (2026-12-01)
 
 - Support `fastly_http_resp::reason_phrase_get` for reading backend HTTP/1 reason phrases.
 
