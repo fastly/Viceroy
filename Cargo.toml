@@ -126,7 +126,7 @@ codegen-units = 1
 workspace = true
 
 [workspace.package]
-version = "0.23.0"
+version = "0.23.1"
 authors = ["Fastly"]
 license = "Apache-2.0 WITH LLVM-exception"
 edition = "2024"
@@ -138,6 +138,8 @@ broken_intra_doc_links = "warn"
 invalid_codeblock_attributes = "warn"
 
 [workspace.dependencies]
+viceroy-lib = { path = ".", version = "=0.23.1" }
+
 anyhow = "1.0.31"
 base64 = "0.23.1"
 clap = { version = "^4.0.18", features = ["derive"] }

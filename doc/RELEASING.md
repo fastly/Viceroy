@@ -2,6 +2,9 @@
 
 Below are the steps needed to do a Viceroy release:
 
+> `scripts/release.sh` automates the branch, changelog, lockfile, commit, tag,
+> and version-bump steps below. Run `scripts/release.sh --help` for details.
+
 1. Make sure the Viceroy version has been bumped up to the current release
    version. You might need to bump the minor version (e.g. 0.2.0 to 0.3.0) if
    there are any semver breaking changes. Review the changes since the last
