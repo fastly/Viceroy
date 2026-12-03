@@ -1268,6 +1268,12 @@ interface http-resp {
     /// Adjust the response's connection reuse mode.
     set-http-keepalive-mode: func(mode: keepalive-mode) -> result<_, error>;
 
+    /// Set a transport congestion window size hint for sending this response.
+    set-transport-cwnd-hint: func(cwnd: u32) -> result<_, error>;
+
+    /// Set a transport congestion control algorithm hint for sending this response.
+    set-transport-cc-algo-hint: func(algorithm: string) -> result<_, error>;
+
     /// Gets the destination IP address used for this response, if known.
     get-remote-ip-addr: func() -> option<ip-address>;
 

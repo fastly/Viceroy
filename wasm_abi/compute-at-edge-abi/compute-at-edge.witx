@@ -1070,6 +1070,20 @@
         (result $err (expected (error $fastly_status)))
     )
 
+    ;;; Set a transport congestion window size hint for sending this response.
+    (@interface func (export "transport_cwnd_hint_set")
+        (param $h $response_handle)
+        (param $cwnd u32)
+        (result $err (expected (error $fastly_status)))
+    )
+
+    ;;; Set a transport congestion control algorithm hint for sending this response.
+    (@interface func (export "transport_cc_algo_hint_set")
+        (param $h $response_handle)
+        (param $algorithm string)
+        (result $err (expected (error $fastly_status)))
+    )
+
     ;;; Hostcall for getting the destination IP used for this request.
     ;;;
     ;;; The buffer for the IP address must be 16 bytes. `addr_octets_out`

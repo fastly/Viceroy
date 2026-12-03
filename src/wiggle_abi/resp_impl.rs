@@ -277,6 +277,29 @@ impl FastlyHttpResp for Sandbox {
         }
     }
 
+    fn transport_cwnd_hint_set(
+        &mut self,
+        _memory: &mut GuestMemory<'_>,
+        resp_handle: ResponseHandle,
+        _cwnd: u32,
+    ) -> Result<(), Error> {
+        // only validate input (as a side effect of `response_parts`)
+        let _ = self.response_parts(resp_handle)?;
+        Ok(())
+    }
+
+    fn transport_cc_algo_hint_set(
+        &mut self,
+        memory: &mut GuestMemory<'_>,
+        resp_handle: ResponseHandle,
+        algorithm: GuestPtr<str>,
+    ) -> Result<(), Error> {
+        // only validate input (as a side effect of `response_parts`)
+        let _ = memory.as_str(algorithm)?.ok_or(Error::SharedMemory)?;
+        let _ = self.response_parts(resp_handle)?;
+        Ok(())
+    }
+
     fn get_addr_dest_ip(
         &mut self,
         memory: &mut GuestMemory<'_>,
