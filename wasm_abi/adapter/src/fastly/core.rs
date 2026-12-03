@@ -3320,6 +3320,25 @@ pub mod fastly_http_resp {
         convert_result(resp_handle.set_http_keepalive_mode(mode))
     }
 
+    #[export_name = "fastly_http_resp#transport_cwnd_hint_set"]
+    pub fn transport_cwnd_hint_set(resp_handle: ResponseHandle, cwnd: u32) -> FastlyStatus {
+        let resp_handle =
+            ManuallyDrop::new(unsafe { http_resp::Response::from_handle(resp_handle) });
+        convert_result(resp_handle.set_transport_cwnd_hint(cwnd))
+    }
+
+    #[export_name = "fastly_http_resp#transport_cc_algo_hint_set"]
+    pub fn transport_cc_algo_hint_set(
+        resp_handle: ResponseHandle,
+        algorithm: *const u8,
+        algorithm_len: usize,
+    ) -> FastlyStatus {
+        let algorithm = crate::make_str!(unsafe_main_ptr!(algorithm), algorithm_len);
+        let resp_handle =
+            ManuallyDrop::new(unsafe { http_resp::Response::from_handle(resp_handle) });
+        convert_result(resp_handle.set_transport_cc_algo_hint(algorithm))
+    }
+
     #[export_name = "fastly_http_resp#close"]
     pub fn close(resp_handle: ResponseHandle) -> FastlyStatus {
         let resp_handle = unsafe { http_resp::Response::from_handle(resp_handle) };

@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Add no-op stubs for the `fastly_http_resp::transport_cwnd_hint_set` and
+  `fastly_http_resp::transport_cc_algo_hint_set` hostcalls.
+
 ## 0.23.0 (2026-12-01)
 
 - Support `fastly_http_resp::reason_phrase_get` for reading backend HTTP/1 reason phrases.

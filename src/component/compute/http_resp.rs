@@ -429,6 +429,26 @@ impl http_resp::HostResponse for ComponentCtx {
         }
     }
 
+    fn set_transport_cwnd_hint(
+        &mut self,
+        h: Resource<http_resp::Response>,
+        _cwnd: u32,
+    ) -> Result<(), types::Error> {
+        // only validate input (as a side effect of `response_parts`)
+        let _ = self.sandbox().response_parts(h.into())?;
+        Ok(())
+    }
+
+    fn set_transport_cc_algo_hint(
+        &mut self,
+        h: Resource<http_resp::Response>,
+        _algorithm: String,
+    ) -> Result<(), types::Error> {
+        // only validate input (as a side effect of `response_parts`)
+        let _ = self.sandbox().response_parts(h.into())?;
+        Ok(())
+    }
+
     fn get_remote_ip_addr(
         &mut self,
         resp_handle: Resource<http_resp::Response>,
