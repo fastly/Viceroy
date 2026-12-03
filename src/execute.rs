@@ -932,14 +932,16 @@ impl ExecuteCtx {
 
         match self.instance_pre.as_ref() {
             Instance::Component(component, instance_pre) => {
-                let profiler = self.guest_profile_config.as_deref().map(|pcfg| {
+                let profiler = self.guest_profile_config.as_deref().and_then(|pcfg| {
                     let program_name = "main";
                     GuestProfiler::new_component(
+                        &self.engine,
                         program_name,
                         pcfg.sample_period,
                         component.clone(),
                         std::iter::empty(),
                     )
+                    .ok()
                 });
 
                 let req = sandbox.downstream_request();
@@ -1011,13 +1013,15 @@ impl ExecuteCtx {
             }
 
             Instance::Module(module, instance_pre) => {
-                let profiler = self.guest_profile_config.as_deref().map(|pcfg| {
+                let profiler = self.guest_profile_config.as_deref().and_then(|pcfg| {
                     let program_name = "main";
                     GuestProfiler::new(
+                        &self.engine,
                         program_name,
                         pcfg.sample_period,
                         vec![(program_name.to_string(), module.clone())],
                     )
+                    .ok()
                 });
 
                 // We currently have to postpone linking and instantiation to the guest task
@@ -1109,12 +1113,14 @@ impl ExecuteCtx {
 
         let (module, instance_pre) = self.instance_pre.unwrap_module();
 
-        let profiler = self.guest_profile_config.as_deref().map(|pcfg| {
+        let profiler = self.guest_profile_config.as_deref().and_then(|pcfg| {
             GuestProfiler::new(
+                &self.engine,
                 program_name,
                 pcfg.sample_period,
                 vec![(program_name.to_string(), module.clone())],
             )
+            .ok()
         });
 
         let mut store = create_store(&self, sandbox, profiler, |builder| {
