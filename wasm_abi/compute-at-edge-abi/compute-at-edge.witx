@@ -1532,6 +1532,21 @@
     (@interface func (export "get_heap_mib")
         (result $err (expected $memory_mib (error $fastly_status)))
     )
+
+    ;;; Check if Domain Inspector is available (always false in Viceroy)
+    (@interface func (export "has_domain_inspector")
+        (result $err (expected $has (error $fastly_status)))
+    )
+
+    ;;; Check if Image Optimizer is available (always false in Viceroy)
+    (@interface func (export "has_image_optimizer")
+        (result $err (expected $has (error $fastly_status)))
+    )
+
+    ;;; Check if Origin Inspector is available (always false in Viceroy)
+    (@interface func (export "has_origin_inspector")
+        (result $err (expected $has (error $fastly_status)))
+    )
 )
 
 (module $fastly_acl

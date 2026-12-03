@@ -15,4 +15,19 @@ impl FastlyComputeRuntime for Sandbox {
     fn get_heap_mib(&mut self, _memory: &mut GuestMemory<'_>) -> Result<u32, Error> {
         Ok(self.get_heap_usage_mib())
     }
+
+    fn has_domain_inspector(&mut self, _memory: &mut GuestMemory<'_>) -> Result<u32, Error> {
+        // Domain Inspector is not available in Viceroy
+        Ok(0)
+    }
+
+    fn has_image_optimizer(&mut self, _memory: &mut GuestMemory<'_>) -> Result<u32, Error> {
+        // Image Optimizer is not available in Viceroy
+        Ok(0)
+    }
+
+    fn has_origin_inspector(&mut self, _memory: &mut GuestMemory<'_>) -> Result<u32, Error> {
+        // Origin Inspector is not available in Viceroy
+        Ok(0)
+    }
 }
