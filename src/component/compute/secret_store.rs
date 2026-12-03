@@ -1,99 +1,49 @@
 use {
-    crate::component::bindings::fastly::compute::{secret_store, types},
-    crate::{
-        error::Error,
-        linking::{ComponentCtx, SandboxView},
-        secret_store::SecretLookup,
-        wiggle_abi::SecretStoreError,
+    crate::component::{
+        bindings::fastly::compute::{secret_store, types},
+        secret_store as shared,
     },
+    crate::{linking::ComponentCtx, secret_store::SecretLookup},
     wasmtime::component::Resource,
 };
 
 impl secret_store::Host for ComponentCtx {}
 
 impl secret_store::HostStore for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<secret_store::Store>, types::OpenError> {
-        let handle = self
-            .sandbox_mut()
-            .secret_store_handle(&name)
-            .ok_or(types::OpenError::NotFound)?;
-        Ok(handle.into())
+    fn open(&mut self, name: String) -> Result<Resource<String>, types::OpenError> {
+        shared::open(self, name)
     }
 
     fn get(
         &mut self,
         store: Resource<secret_store::Store>,
         key: String,
-    ) -> Result<Option<Resource<secret_store::Secret>>, types::Error> {
-        let store = store.into();
-        let store_name = self
-            .sandbox()
-            .secret_store_name(store)
-            .ok_or_else(|| types::Error::from(SecretStoreError::InvalidSecretStoreHandle(store)))?;
-        Ok(self
-            .sandbox_mut()
-            .secret_handle(&store_name, &key)
-            .map(From::from))
+    ) -> wasmtime::Result<Result<Option<Resource<SecretLookup>>, types::Error>> {
+        shared::get(self, store, key)
     }
 
-    fn drop(&mut self, _store: Resource<secret_store::Store>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, store: Resource<secret_store::Store>) -> wasmtime::Result<()> {
+        shared::drop_store(self, store)
     }
 }
 
 impl secret_store::HostSecret for ComponentCtx {
-    fn plaintext(
+    async fn plaintext(
         &mut self,
         secret: Resource<secret_store::Secret>,
         max_len: u64,
     ) -> Result<Vec<u8>, types::Error> {
-        let secret = secret.into();
-        let lookup = self
-            .sandbox()
-            .secret_lookup(secret)
-            .ok_or(Error::SecretStoreError(
-                SecretStoreError::InvalidSecretHandle(secret),
-            ))?;
-
-        let plaintext = match &lookup {
-            SecretLookup::Standard {
-                store_name,
-                secret_name,
-            } => self
-                .sandbox()
-                .secret_stores()
-                .get_store(store_name)
-                .ok_or(Error::SecretStoreError(
-                    SecretStoreError::InvalidSecretHandle(secret),
-                ))?
-                .get_secret(secret_name)
-                .ok_or(Error::SecretStoreError(
-                    SecretStoreError::InvalidSecretHandle(secret),
-                ))?
-                .plaintext(),
-
-            SecretLookup::Injected { plaintext } => plaintext,
-        };
-
-        if plaintext.len() > usize::try_from(max_len).unwrap() {
-            return Err(Error::BufferLengthError {
-                buf: "plaintext",
-                len: "plaintext_max_len",
-            }
-            .into());
-        }
-
-        Ok(plaintext.to_owned())
+        shared::plaintext(self, secret, max_len).await
     }
 
     fn from_bytes(
         &mut self,
         plaintext: Vec<u8>,
-    ) -> Result<Resource<secret_store::Secret>, types::Error> {
-        Ok(self.sandbox_mut().add_secret(plaintext).into())
+    ) -> wasmtime::Result<Result<Resource<SecretLookup>, types::Error>> {
+        shared::from_bytes(self, plaintext)
     }
 
-    fn drop(&mut self, _secret: Resource<secret_store::Secret>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, secret: Resource<secret_store::Secret>) -> wasmtime::Result<()> {
+        shared::drop_secret(self, secret)
     }
 }

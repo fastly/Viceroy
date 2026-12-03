@@ -1,33 +1,28 @@
 use {
-    crate::Error,
-    crate::component::bindings::fastly::compute::{purge, types},
+    crate::component::{
+        bindings::fastly::compute::{purge, types},
+        purge as shared,
+    },
     crate::linking::ComponentCtx,
     wasmtime::component::Resource,
 };
 
 impl purge::Host for ComponentCtx {
-    fn purge_surrogate_key(
+    async fn purge_surrogate_key(
         &mut self,
         surrogate_key: String,
         options: purge::PurgeOptions,
     ) -> Result<(), types::Error> {
-        let soft_purge = options.soft_purge;
-        let surrogate_key = surrogate_key.parse()?;
-        let purged = self.sandbox().cache().purge(surrogate_key, soft_purge);
-        tracing::debug!("{purged} variants purged");
-        Ok(())
+        shared::purge_surrogate_key(self, surrogate_key, options).await
     }
 
-    fn purge_surrogate_key_verbose(
+    async fn purge_surrogate_key_verbose(
         &mut self,
-        _surrogate_key: String,
-        _options: purge::PurgeOptions,
-        _max_len: u64,
+        surrogate_key: String,
+        options: purge::PurgeOptions,
+        max_len: u64,
     ) -> Result<String, types::Error> {
-        Err(Error::Unsupported {
-            msg: "purge.purge-surrogate-key-verbose is not supported in Viceroy",
-        }
-        .into())
+        shared::purge_surrogate_key_verbose(self, surrogate_key, options, max_len).await
     }
 }
 

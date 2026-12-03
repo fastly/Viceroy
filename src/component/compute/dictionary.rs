@@ -1,38 +1,29 @@
 use {
-    crate::component::bindings::fastly::compute::{dictionary, types},
-    crate::linking::{ComponentCtx, SandboxView},
+    crate::component::{
+        bindings::fastly::compute::{dictionary, types},
+        dictionary as shared,
+    },
+    crate::config::LoadedDictionary,
+    crate::linking::ComponentCtx,
     wasmtime::component::Resource,
 };
 
 impl dictionary::HostDictionary for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<dictionary::Dictionary>, types::OpenError> {
-        let handle = self.sandbox_mut().dictionary_handle(name.as_str())?;
-        Ok(handle.into())
+    fn open(&mut self, name: String) -> Result<Resource<LoadedDictionary>, types::OpenError> {
+        shared::open(self, name)
     }
 
-    fn lookup(
+    async fn lookup(
         &mut self,
         h: Resource<dictionary::Dictionary>,
         key: String,
         max_len: u64,
     ) -> Result<Option<String>, types::Error> {
-        let dict = &self.sandbox().dictionary(h.into())?.contents;
-
-        let item = if let Some(item) = dict.get(&key) {
-            item
-        } else {
-            return Ok(None);
-        };
-
-        if item.len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(u64::try_from(item.len()).unwrap()));
-        }
-
-        Ok(Some(item.as_str().to_owned()))
+        shared::lookup(self, h, key, max_len).await
     }
 
-    fn drop(&mut self, _dictionary: Resource<dictionary::Dictionary>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, dictionary: Resource<dictionary::Dictionary>) -> wasmtime::Result<()> {
+        shared::drop_dictionary(self, dictionary)
     }
 }
 
