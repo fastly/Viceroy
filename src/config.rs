@@ -6,7 +6,7 @@ use {
         object_store::ObjectStoreConfig, secret_store::SecretStoreConfig,
     },
     crate::error::FastlyConfigError,
-    serde_derive::Deserialize,
+    serde::Deserialize,
     std::{
         collections::{HashMap, HashSet},
         convert::TryInto,

@@ -2975,7 +2975,6 @@ dependencies = [
  "rustls-native-certs",
  "rustls-pemfile",
  "serde",
- "serde_derive",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
