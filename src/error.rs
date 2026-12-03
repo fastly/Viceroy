@@ -96,6 +96,9 @@ pub enum Error {
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 
+    #[error(transparent)]
+    Wasmtime(#[from] wasmtime::Error),
+
     #[error("Unsupported operation: {msg}")]
     Unsupported { msg: &'static str },
 
@@ -314,6 +317,7 @@ impl Error {
             | Error::IoError(_)
             | Error::MissingDownstreamMetadata
             | Error::Other(_)
+            | Error::Wasmtime(_)
             | Error::ProfilingStrategy
             | Error::StreamingChunkSend
             | Error::Utf8Expected(_)
@@ -439,7 +443,7 @@ pub(crate) enum ExecutionError {
     ///
     /// [call]: https://docs.rs/wasmtime/latest/wasmtime/struct.Func.html#method.call
     #[error("WebAssembly execution trapped: {0}")]
-    WasmTrap(anyhow::Error),
+    WasmTrap(wasmtime::Error),
 
     /// Errors thrown when trying to instantiate a guest context.
     #[error("Error creating context: {0}")]
@@ -447,11 +451,11 @@ pub(crate) enum ExecutionError {
 
     /// Errors thrown when type-checking WebAssembly before instantiation
     #[error("Error type-checking WebAssembly instantiation: {0}")]
-    Typechecking(anyhow::Error),
+    Typechecking(wasmtime::Error),
 
     /// Errors thrown when trying to instantiate a guest module.
     #[error("Error instantiating WebAssembly: {0}")]
-    Instantiation(anyhow::Error),
+    Instantiation(wasmtime::Error),
 }
 
 /// Errors that can occur while parsing a `fastly.toml` file.
