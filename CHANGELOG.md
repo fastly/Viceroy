@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Extract shared component layer for eventual code-sharing between
+  p2 and p3 ABI surfaces.
+  ([#789](https://github.com/fastly/Viceroy/pull/789))
+
 - Add no-op stubs for the `fastly_http_resp::transport_cwnd_hint_set` and
   `fastly_http_resp::transport_cc_algo_hint_set` hostcalls.
 
