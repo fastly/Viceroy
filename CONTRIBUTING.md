@@ -58,6 +58,31 @@ get started adding a change and open up a PR
 1. Before opening your PR make sure you have tests and things working locally.
    You can run `make ci` in order to run the tests we run on CI which includes
    the test suite, `clippy`, and a `cargo fmt` check
+1. If your change affects users, add a news fragment to `releases/unreleased/`
+   describing it. A fragment is a short Markdown file with YAML frontmatter:
+
+   ```markdown
+   ---
+   type: new-feature
+   github_prs: []
+   author_github_usernames: [your-github-username]
+   ---
+
+   # Short, customer-facing title
+
+   A sentence or two on what changed and why it matters to Viceroy users.
+   ```
+
+   `type` is one of `new-feature`, `changed-feature`, `deprecation`, `removal`,
+   `bugfix`, or `security`. Set `internal: true` for changes worth noting in
+   `CHANGELOG.md` that customers don't need to read about. Leave `github_prs`
+   empty and CI fills in your PR number (on PRs from forks, a maintainer will
+   fill it in). See `releases/0.23.0/` for examples, and the
+   [chronicle authoring guide](https://github.com/fastly/chronicle/blob/main/docs/authoring.md)
+   for details. Changes with no user impact (docs, tests, CI) don't need a
+   fragment; a maintainer will apply the `skip-changelog` label instead.
+   Don't edit `CHANGELOG.md` by hand: it is generated from the fragments at
+   release time.
 
 It also helps to understand how we structure Viceroy. Under `cli` is the code
 related to setting up and running the Viceroy CLI tool. This includes things

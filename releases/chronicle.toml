@@ -1,0 +1,13 @@
+# chronicle configuration for Viceroy.
+# See https://github.com/fastly/chronicle/blob/main/docs/config.md
+
+name = "Viceroy"
+repository = "fastly/Viceroy"
+
+# Releases up to and including 0.21.1 predate chronicle and have no fragments.
+# Pinned to the v0.21.1 tag so the link keeps pointing at the hand-written history
+# after CHANGELOG.md starts being generated from fragments.
+previous_changelog_url = "https://github.com/fastly/Viceroy/blob/v0.21.1/CHANGELOG.md"
+
+# The PR label that waives the "news fragment required" check.
+skip_label = "skip-changelog"

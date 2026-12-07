@@ -1,0 +1,39 @@
+name: chronicle
+
+# News-fragment checks for pull requests. See releases/chronicle.toml and
+# https://github.com/fastly/chronicle/blob/main/docs/actions.md
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+# Cancel superseded runs for the same PR.
+concurrency:
+  group: chronicle-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # CI gate: require a fragment under releases/unreleased/ (or the
+  # skip-changelog label) on every PR.
+  news-check:
+    uses: fastly/chronicle/.github/workflows/news-fragment-check.yml@v1
+    permissions:
+      contents: read
+      pull-requests: read
+
+  # Fill `github_prs` in new fragments now that the PR number is known.
+  # Pushes a follow-up commit; cannot push to forks.
+  backfill:
+    uses: fastly/chronicle/.github/workflows/backfill-pr-number.yml@v1
+    permissions:
+      contents: write
+      pull-requests: write
+
+  # Lint changed fragments and post a sticky PR comment.
+  review:
+    uses: fastly/chronicle/.github/workflows/fragment-review.yml@v1
+    permissions:
+      contents: read
+      pull-requests: write
