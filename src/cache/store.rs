@@ -538,6 +538,7 @@ impl Obligation {
     }
 
     /// Fulfill the obligation by freshening the existing entry.
+    #[allow(clippy::result_large_err)]
     pub(super) async fn update(
         mut self,
         options: WriteOptions,
