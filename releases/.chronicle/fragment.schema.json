@@ -1,0 +1,65 @@
+{
+  "$id": "https://raw.githubusercontent.com/fastly/chronicle/main/schema/fragment.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Schema for the YAML frontmatter object of a chronicle news fragment (.md). Validates the parsed frontmatter mapping only; the Markdown/MDX body is handled separately.",
+  "properties": {
+    "author_github_usernames": {
+      "default": [],
+      "description": "GitHub usernames of the change author(s), without a leading @. Each is 1-39 characters: alphanumerics or single internal hyphens.",
+      "items": {
+        "pattern": "^[A-Za-z\\d](?:[A-Za-z\\d]|-(?=[A-Za-z\\d])){0,38}$",
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "breaking": {
+      "default": false,
+      "description": "Whether this change is backwards-incompatible. Breaking changes are surfaced in an executive summary.",
+      "type": "boolean"
+    },
+    "github_prs": {
+      "default": [],
+      "description": "PR references for this change. Integers are PR numbers in the current repository; strings are fully-qualified external references of the form owner/repo#number.",
+      "items": {
+        "oneOf": [
+          {
+            "description": "A PR number in the current repository.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "description": "A fully-qualified external PR reference, e.g. fastly/Viceroy#1729.",
+            "pattern": "^[\\w.-]+/[\\w.-]+#\\d+$",
+            "type": "string"
+          }
+        ]
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "internal": {
+      "default": false,
+      "description": "When true, the fragment appears in CHANGELOG.md but is excluded from customer-facing release notes.",
+      "type": "boolean"
+    },
+    "type": {
+      "description": "The category of change. Maps to a changelog section heading.",
+      "enum": [
+        "new-feature",
+        "changed-feature",
+        "deprecation",
+        "removal",
+        "bugfix",
+        "security"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "type"
+  ],
+  "title": "Chronicle News Fragment Frontmatter",
+  "type": "object"
+}

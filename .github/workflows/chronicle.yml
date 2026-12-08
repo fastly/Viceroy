@@ -1,0 +1,53 @@
+name: chronicle
+
+# News-fragment checks for pull requests. See releases/chronicle.toml.
+#
+# fastly/chronicle is internal, so these use the public wrappers in
+# fastly/devex-reusable-workflows, which install the chronicle CLI with the
+# CHRONICLE_APP_* GitHub App credentials. Fork PRs receive no secrets: the
+# news check falls back to a shell check there, and review/backfill are skipped.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+# Cancel superseded runs for the same PR.
+concurrency:
+  group: chronicle-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # CI gate: require a fragment under releases/unreleased/ (or the
+  # skip-changelog label) on every PR.
+  news-check:
+    uses: fastly/devex-reusable-workflows/.github/workflows/chronicle-news-check-v1.yml@main
+    permissions:
+      contents: read
+    with:
+      chronicle_app_client_id: ${{ vars.CHRONICLE_APP_CLIENT_ID }}
+    secrets:
+      chronicle_app_private_key: ${{ secrets.CHRONICLE_APP_PRIVATE_KEY }}
+
+  # Fill `github_prs` in new fragments now that the PR number is known.
+  # Pushes a follow-up commit; skipped for forks.
+  backfill:
+    uses: fastly/devex-reusable-workflows/.github/workflows/chronicle-backfill-pr-number-v1.yml@main
+    permissions:
+      contents: write
+    with:
+      chronicle_app_client_id: ${{ vars.CHRONICLE_APP_CLIENT_ID }}
+    secrets:
+      chronicle_app_private_key: ${{ secrets.CHRONICLE_APP_PRIVATE_KEY }}
+
+  # Lint changed fragments and post a sticky PR comment.
+  review:
+    uses: fastly/devex-reusable-workflows/.github/workflows/chronicle-fragment-review-v1.yml@main
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      chronicle_app_client_id: ${{ vars.CHRONICLE_APP_CLIENT_ID }}
+    secrets:
+      chronicle_app_private_key: ${{ secrets.CHRONICLE_APP_PRIVATE_KEY }}

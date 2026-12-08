@@ -1,0 +1,31 @@
+name: chronicle release
+
+# Run on the release branch before tagging: moves releases/unreleased/* into
+# releases/<version>/, regenerates CHANGELOG.md, commits both to the release
+# branch, and uploads the rendered release notes as an artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version being released, without the leading `v` (e.g. 0.24.0)
+        required: true
+        type: string
+      release_branch:
+        description: Branch to commit to (e.g. release-0.24.0)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  changelog:
+    uses: fastly/devex-reusable-workflows/.github/workflows/chronicle-changelog-and-notes-v1.yml@main
+    permissions:
+      contents: write
+    with:
+      version: ${{ inputs.version }}
+      release_branch: ${{ inputs.release_branch }}
+      chronicle_app_client_id: ${{ vars.CHRONICLE_APP_CLIENT_ID }}
+    secrets:
+      chronicle_app_private_key: ${{ secrets.CHRONICLE_APP_PRIVATE_KEY }}
