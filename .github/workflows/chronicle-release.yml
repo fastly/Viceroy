@@ -20,9 +20,12 @@ permissions: {}
 
 jobs:
   changelog:
-    uses: fastly/chronicle/.github/workflows/changelog-and-notes.yml@v1
+    uses: fastly/devex-reusable-workflows/.github/workflows/chronicle-changelog-and-notes-v1.yml@main
     permissions:
       contents: write
     with:
       version: ${{ inputs.version }}
       release_branch: ${{ inputs.release_branch }}
+      chronicle_app_client_id: ${{ vars.CHRONICLE_APP_CLIENT_ID }}
+    secrets:
+      chronicle_app_private_key: ${{ secrets.CHRONICLE_APP_PRIVATE_KEY }}

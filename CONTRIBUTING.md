@@ -77,9 +77,9 @@ get started adding a change and open up a PR
    `bugfix`, or `security`. Set `internal: true` for changes worth noting in
    `CHANGELOG.md` that customers don't need to read about. Leave `github_prs`
    empty and CI fills in your PR number (on PRs from forks, a maintainer will
-   fill it in). See `releases/0.23.0/` for examples, and the
-   [chronicle authoring guide](https://github.com/fastly/chronicle/blob/main/docs/authoring.md)
-   for details. Changes with no user impact (docs, tests, CI) don't need a
+   fill it in). See `releases/0.23.0/` for examples, and
+   `releases/.chronicle/fragment.schema.json` for every frontmatter field.
+   Changes with no user impact (docs, tests, CI) don't need a
    fragment; a maintainer will apply the `skip-changelog` label instead.
    Don't edit `CHANGELOG.md` by hand: it is generated from the fragments at
    release time.

@@ -7,5 +7,3 @@ rules:
       policies:
         "*": hash-pin
         "fastly/devex-reusable-workflows/*": any
-        # chronicle publishes a moving `v1` major tag for compatible updates.
-        "fastly/chronicle/*": ref-pin
