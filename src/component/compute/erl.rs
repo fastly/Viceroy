@@ -1,24 +1,24 @@
 use {
-    crate::component::bindings::fastly::compute::{erl, types},
+    crate::component::{
+        bindings::fastly::compute::{erl, types},
+        erl as shared,
+    },
     crate::linking::ComponentCtx,
+    wasmtime::component::Resource,
 };
-
-use wasmtime::component::Resource;
 
 impl erl::Host for ComponentCtx {}
 
 impl erl::HostRateCounter for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<String>, erl::OpenError> {
-        let res = self.wasi_table.push(name).unwrap();
-
-        Ok(res)
+    fn open(&mut self, name: String) -> Result<Resource<String>, types::OpenError> {
+        shared::open(self, name)
     }
 
     fn get_name(&mut self, rc: Resource<String>) -> String {
-        self.wasi_table.get(&rc).unwrap().to_owned()
+        shared::get_name(self, rc).unwrap()
     }
 
-    fn check_rate(
+    async fn check_rate(
         &mut self,
         rc: Resource<String>,
         entry: String,
@@ -28,79 +28,64 @@ impl erl::HostRateCounter for ComponentCtx {
         pb: Resource<String>,
         ttl: u32,
     ) -> Result<bool, types::Error> {
-        let rc = self.wasi_table.get(&rc).unwrap();
-        let pb = self.wasi_table.get(&pb).unwrap();
-        crate::component::erl::check_rate(
-            &mut self.sandbox,
-            rc,
-            entry,
-            delta,
-            window,
-            limit,
-            pb,
-            ttl,
-        )
+        shared::check_rate(self, rc, entry, delta, window, limit, pb, ttl).await
     }
 
-    fn increment(
+    async fn increment(
         &mut self,
         rc: Resource<String>,
         entry: String,
         delta: u32,
     ) -> Result<(), types::Error> {
-        let rc = self.wasi_table.get(&rc).unwrap();
-        crate::component::erl::ratecounter_increment(&mut self.sandbox, rc, entry, delta)
+        shared::increment(self, rc, entry, delta).await
     }
 
-    fn lookup_rate(
+    async fn lookup_rate(
         &mut self,
         rc: Resource<String>,
         entry: String,
         window: u32,
     ) -> Result<u32, types::Error> {
-        let rc = self.wasi_table.get(&rc).unwrap();
-        crate::component::erl::ratecounter_lookup_rate(&mut self.sandbox, rc, entry, window)
+        shared::lookup_rate(self, rc, entry, window).await
     }
 
-    fn lookup_count(
+    async fn lookup_count(
         &mut self,
         rc: Resource<String>,
         entry: String,
         duration: u32,
     ) -> Result<u32, types::Error> {
-        let rc = self.wasi_table.get(&rc).unwrap();
-        crate::component::erl::ratecounter_lookup_count(&mut self.sandbox, rc, entry, duration)
+        shared::lookup_count(self, rc, entry, duration).await
     }
 
     fn drop(&mut self, ratecounter: Resource<String>) -> wasmtime::Result<()> {
-        self.wasi_table.delete(ratecounter)?;
-        Ok(())
+        shared::drop_name(self, ratecounter)
     }
 }
 
 impl erl::HostPenaltyBox for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<String>, erl::OpenError> {
-        let res = self.wasi_table.push(name).unwrap();
-
-        Ok(res)
+    fn open(&mut self, name: String) -> Result<Resource<String>, types::OpenError> {
+        shared::open(self, name)
     }
 
     fn get_name(&mut self, pb: Resource<String>) -> String {
-        self.wasi_table.get(&pb).unwrap().to_owned()
+        shared::get_name(self, pb).unwrap()
     }
 
-    fn add(&mut self, pb: Resource<String>, entry: String, ttl: u32) -> Result<(), types::Error> {
-        let pb = self.wasi_table.get(&pb).unwrap();
-        crate::component::erl::penaltybox_add(&mut self.sandbox, pb, entry, ttl)
+    async fn add(
+        &mut self,
+        pb: Resource<String>,
+        entry: String,
+        ttl: u32,
+    ) -> Result<(), types::Error> {
+        shared::add(self, pb, entry, ttl).await
     }
 
-    fn has(&mut self, pb: Resource<String>, entry: String) -> Result<bool, types::Error> {
-        let pb = self.wasi_table.get(&pb).unwrap();
-        crate::component::erl::penaltybox_has(&mut self.sandbox, pb, entry)
+    async fn has(&mut self, pb: Resource<String>, entry: String) -> Result<bool, types::Error> {
+        shared::has(self, pb, entry).await
     }
 
     fn drop(&mut self, penaltybox: Resource<String>) -> wasmtime::Result<()> {
-        self.wasi_table.delete(penaltybox)?;
-        Ok(())
+        shared::drop_name(self, penaltybox)
     }
 }

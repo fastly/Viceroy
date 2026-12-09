@@ -386,9 +386,10 @@ impl FastlyCache for Sandbox {
     ) -> Result<types::CacheHandle, Error> {
         let handle = handle.into();
         // Swap out for a distinct handle, so we don't hit a repeated `close`+`close_busy`:
-        let entry = self.cache_entry_mut(handle).await?;
+        let mut entry = self.cache_entry_mut(handle).await?;
         let mut other_entry = entry.stub();
-        std::mem::swap(entry, &mut other_entry);
+        std::mem::swap(&mut *entry, &mut other_entry);
+        drop(entry);
         let task = PeekableTask::spawn(Box::pin(async move { Ok(other_entry) })).await;
         Ok(self.insert_cache_op(PendingCacheTask::new(task)).into())
     }
@@ -451,7 +452,7 @@ impl FastlyCache for Sandbox {
         }
         let options = load_write_options(memory, options_mask, &guest_options)?;
 
-        let entry = self.cache_entry_mut(handle).await?;
+        let mut entry = self.cache_entry_mut(handle).await?;
         // The path here is:
         // InvalidCacheHandle -> FastlyStatus::BADF -> (ABI boundary) ->
         // CacheError::InvalidOperation
@@ -465,7 +466,7 @@ impl FastlyCache for Sandbox {
         memory: &mut wiggle::GuestMemory<'_>,
         handle: types::CacheHandle,
     ) -> Result<(), Error> {
-        let entry = self.cache_entry_mut(handle).await?;
+        let mut entry = self.cache_entry_mut(handle).await?;
         if entry.cancel() {
             Ok(())
         } else {
@@ -488,7 +489,7 @@ impl FastlyCache for Sandbox {
         memory: &mut wiggle::GuestMemory<'_>,
         handle: types::CacheHandle,
     ) -> Result<(), Error> {
-        let _ = self.take_cache_entry(handle)?.task().recv().await?;
+        let _ = self.take_cache_entry(handle)?.recv().await?;
         Ok(())
     }
 
@@ -597,8 +598,10 @@ impl FastlyCache for Sandbox {
         let found = entry
             .found()
             .ok_or(Error::CacheError(crate::cache::Error::Missing))?;
+        let last_body_handle = found.last_body_handle;
+        drop(entry);
 
-        if let Some(prev_handle) = found.last_body_handle {
+        if let Some(prev_handle) = last_body_handle {
             // Check if they're still reading the previous handle.
             if self.body(prev_handle).is_ok() {
                 return Err(Error::CacheError(crate::cache::Error::HandleBodyUsed));
@@ -622,9 +625,8 @@ impl FastlyCache for Sandbox {
         memory: &mut wiggle::GuestMemory<'_>,
         handle: types::CacheHandle,
     ) -> Result<types::CacheObjectLength, Error> {
-        let found = self
-            .cache_entry(handle)
-            .await?
+        let entry = self.cache_entry(handle).await?;
+        let found = entry
             .found()
             .ok_or(Error::CacheError(crate::cache::Error::Missing))?;
         found

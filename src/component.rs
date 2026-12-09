@@ -23,7 +23,6 @@ pub(crate) mod bindings {
             "fastly:compute/shielding.[method]shield-backend-options.set-first-byte-timeout": tracing | trappable,
             "fastly:compute/shielding.[method]shield-backend-options.set-between-bytes-timeout": tracing | trappable,
 
-
             "fastly:compute/http-body.append": async | tracing,
             "fastly:compute/kv-store.await-delete": async | tracing,
             "fastly:compute/cache.await-entry": async | tracing,
@@ -93,6 +92,25 @@ pub(crate) mod bindings {
             "fastly:compute/http-body.write-front": async | tracing,
             "fastly:compute/log.[method]endpoint.clone": tracing | trappable,
             "fastly:compute/compute-runtime.[static]products.new": tracing | trappable,
+            "fastly:compute/geo.lookup": async | tracing,
+            "fastly:compute/device-detection.lookup": async | tracing,
+            "fastly:compute/dictionary.[method]dictionary.lookup": async | tracing,
+            "fastly:compute/erl.[method]rate-counter.check-rate": async | tracing,
+            "fastly:compute/erl.[method]rate-counter.increment": async | tracing,
+            "fastly:compute/erl.[method]rate-counter.lookup-rate": async | tracing,
+            "fastly:compute/erl.[method]rate-counter.lookup-count": async | tracing,
+            "fastly:compute/erl.[method]penalty-box.add": async | tracing,
+            "fastly:compute/erl.[method]penalty-box.has": async | tracing,
+            "fastly:compute/purge.purge-surrogate-key": async | tracing,
+            "fastly:compute/purge.purge-surrogate-key-verbose": async | tracing,
+            "fastly:compute/secret-store.[method]secret.plaintext": async | tracing,
+            // These trap if the resource table is full, as the secret goes in it.
+            "fastly:compute/secret-store.[method]store.get": tracing | trappable,
+            "fastly:compute/secret-store.[static]secret.from-bytes": tracing | trappable,
+            "fastly:compute/shielding.shield-info": async | tracing,
+            "fastly:compute/shielding.backend-for-shield": async | tracing,
+            "fastly:compute/acl.[method]acl.lookup": async | tracing,
+            "fastly:compute/http-downstream.fastly-key-is-valid": async | tracing,
 
             // Match the `wasmtime-wasi` crate's bindings.
             "wasi:io/streams.[method]output-stream.write": tracing | trappable,
@@ -127,16 +145,34 @@ pub(crate) mod bindings {
             "wasi:io/streams.output-stream": wasmtime_wasi::p2::DynOutputStream,
             "wasi:io/error.error": wasmtime_wasi_io::streams::Error,
 
-            "fastly:compute/kv-store.entry": super::compute::kv_store::Entry,
-            "fastly:compute/backend.dynamic-backend-options": super::compute::backend::BackendBuilder,
-            "fastly:compute/backend.healthcheck-options": super::compute::backend::HealthcheckBuilder,
+            "fastly:compute/kv-store.store": crate::object_store::ObjectStoreKey,
+            "fastly:compute/kv-store.entry": crate::component::kv_store::Entry,
+            "fastly:compute/config-store.store": crate::config::LoadedDictionary,
+            "fastly:compute/backend.dynamic-backend-options": crate::component::backend::BackendBuilder,
+            "fastly:compute/backend.healthcheck-options": crate::component::backend::HealthcheckBuilder,
             "fastly:compute/backend.backend": String,
+            "fastly:compute/acl.acl": crate::component::acl::AclRef,
+            "fastly:compute/http-cache.entry": crate::wiggle_abi::types::HttpCacheHandle,
+            "fastly:compute/secret-store.store": String,
+            "fastly:compute/secret-store.secret": crate::secret_store::SecretLookup,
+            "fastly:compute/dictionary.dictionary": crate::config::LoadedDictionary,
+            "fastly:compute/purge.extra-purge-options": crate::component::purge::ExtraPurgeOptions,
+            "fastly:compute/security.extra-inspect-options": crate::component::security::ExtraInspectOptions,
+            "fastly:compute/image-optimizer.extra-image-optimizer-transform-options": crate::component::image_optimizer::ExtraImageOptimizerTransformOptions,
+            "fastly:compute/cache.replace-entry": crate::wiggle_abi::types::CacheReplaceHandle,
+            "fastly:compute/cache.extra-lookup-options": crate::component::cache::ExtraLookupOptions,
+            "fastly:compute/cache.extra-write-options": crate::component::cache::ExtraWriteOptions,
+            "fastly:compute/cache.extra-get-body-options": crate::component::cache::ExtraGetBodyOptions,
+            "fastly:compute/cache.extra-replace-options": crate::component::cache::ExtraReplaceOptions,
+            "fastly:compute/http-cache.suggested-write-options": crate::component::http_cache::SuggestedWriteOptions,
+            "fastly:compute/http-cache.extra-write-options": crate::component::http_cache::ExtraWriteOptions,
+            "fastly:compute/http-cache.extra-lookup-options": crate::component::http_cache::ExtraLookupOptions,
             "fastly:compute/erl.rate-counter": String,
             "fastly:compute/erl.penalty-box": String,
-            "fastly:compute/http-downstream.extra-bot-category": super::compute::http_downstream::ExtraBotCategory,
-            "fastly:compute/compute-runtime.products": super::compute::compute_runtime::Products,
-            "fastly:compute/shielding.shield-backend-options": super::compute::shielding::ShieldBackendOptions,
-            "fastly:compute/http-req.extra-cache-override-details": crate::component::compute::http_req::ExtraCacheOverrideDetails,
+            "fastly:compute/http-downstream.extra-bot-category": crate::component::http_downstream::ExtraBotCategory,
+            "fastly:compute/compute-runtime.products": crate::component::compute::compute_runtime::Products,
+            "fastly:compute/shielding.shield-backend-options": crate::component::shielding::ShieldBackendOptions,
+            "fastly:compute/http-req.extra-cache-override-details": crate::component::http_req::ExtraCacheOverrideDetails,
         },
 
         trappable_error_type: {
@@ -155,12 +191,25 @@ pub fn link_host_functions(linker: &mut component::Linker<ComponentCtx>) -> anyh
     Ok(())
 }
 
+pub mod acl;
 pub mod adapter;
 pub mod backend;
+pub mod bridge;
+pub mod cache;
 pub mod compute;
+pub mod device_detection;
+pub mod dictionary;
 pub mod erl;
+pub mod geo;
 pub mod handles;
+pub mod http_cache;
+pub mod http_downstream;
 pub mod http_req;
+pub mod http_resp;
 pub mod image_optimizer;
+pub mod kv_store;
+pub mod purge;
+pub mod secret_store;
+pub mod security;
 pub mod shielding;
 pub mod wasi;
