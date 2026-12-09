@@ -20,7 +20,7 @@ pub(crate) fn inspect<S: ComputeStore>(
     buf_max_len: u64,
 ) -> Result<String, types::Error> {
     // Make sure we're given valid handles, even though we won't use them.
-    s.validate_inspect_inputs(ds_req, &ds_body)?;
+    s.security_validate_inspect_inputs(ds_req, &ds_body)?;
     drop(ds_body);
     s.with_ctx(|ctx| ngwaf_response(&ctx.sandbox, info, buf_max_len))
 }

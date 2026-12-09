@@ -302,7 +302,7 @@ pub(crate) async fn get_body<S: AsyncComputeStore>(
         if s.cache_body_in_use(found) {
             return Err(Error::CacheError(cache::Error::HandleBodyUsed).into());
         }
-        s.give_cache_body(found, body)
+        s.cache_give_body(found, body)
     })
     .await
 }

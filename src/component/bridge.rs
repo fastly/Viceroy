@@ -11,6 +11,8 @@ use {
 /// The request resource of a [`ComputeStore`] (`ComputeStore::Request`), for the hostcalls written
 /// over it.
 pub trait HostRequest: Sized + 'static {
+    /// Metadata about the downstream connection the request `h` came in on, such as the client
+    /// and server addresses. An error if `h` is not a downstream request.
     fn downstream_metadata(
         ctx: &ComponentCtx,
         h: Resource<Self>,
@@ -23,14 +25,20 @@ pub trait HostRequest: Sized + 'static {
         h: Resource<Self>,
     ) -> Option<&DownstreamMetadata>;
 
+    /// Whether the request's `Fastly-Key` header holds one of the keys Viceroy is configured to
+    /// accept.
     fn check_fastly_key(ctx: &ComponentCtx, h: Resource<Self>) -> Result<bool, types::Error>;
 
+    /// The request's URI.
     fn get_uri(ctx: &ComponentCtx, h: Resource<Self>) -> Result<String, types::Error>;
 
+    /// Sets the request's URI, failing if `uri` doesn't parse.
     fn set_uri(ctx: &mut ComponentCtx, h: Resource<Self>, uri: String) -> Result<(), types::Error>;
 
+    /// The request's HTTP version.
     fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, types::Error>;
 
+    /// Sets the request's HTTP version.
     fn set_version(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
@@ -46,6 +54,7 @@ pub trait HostRequest: Sized + 'static {
     /// The request's details for a handoff, or `None` if `h` isn't a request.
     fn handoff_info(ctx: &ComponentCtx, h: Resource<Self>) -> Option<HandoffRequestInfo>;
 
+    /// A copy of the request's headers.
     fn headers(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::HeaderMap, types::Error>;
 }
 
@@ -123,8 +132,10 @@ impl HostRequest for http_req::Request {
 /// The response resource of a [`ComputeStore`] (`ComputeStore::Response`), for the hostcalls
 /// written over it.
 pub trait HostResponse: Sized + 'static {
+    /// The response's HTTP version.
     fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, types::Error>;
 
+    /// Sets the response's HTTP version.
     fn set_version(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
@@ -192,35 +203,27 @@ pub trait ComputeStore {
     type Body;
     /// A body the guest passes in. Dropping it gives it up.
     type GuestBody;
+    /// The request resource hostcalls take.
     type Request: HostRequest;
+    /// The response resource hostcalls take.
     type Response: HostResponse;
 
+    /// Runs `f` with the store's context.
+    ///
+    /// `f` is synchronous, so a hostcall can't wait while it holds the store. This has the shape
+    /// of Wasmtime's `Accessor::with`, the only way an async (P3) host function reaches its store.
     fn with_ctx<R>(&mut self, f: impl FnOnce(&mut ComponentCtx) -> R) -> R;
 
+    /// A new body holding `bytes`, to give the guest.
     fn body_from_bytes(&mut self, bytes: Vec<u8>) -> wasmtime::Result<Self::Body>;
-
-    fn validate_inspect_inputs(
-        &mut self,
-        req: Resource<Self::Request>,
-        body: &Self::GuestBody,
-    ) -> Result<(), types::Error>;
 
     /// Gives up the request `req`, which the guest handed over but the hostcall won't send.
     ///
     /// A P2 request stays in the sandbox until the instance ends.
     fn discard_request(&mut self, req: Resource<Self::Request>);
 
-    /// Whether the guest still has the body it was last given of the cached object `found`.
-    fn cache_body_in_use(&mut self, found: &crate::cache::Found) -> bool;
-
-    /// Gives the guest `body`, of the cached object `found`, and remembers it for
-    /// [`ComputeStore::cache_body_in_use`].
-    fn give_cache_body(
-        &mut self,
-        found: &mut crate::cache::Found,
-        body: crate::body::Body,
-    ) -> Result<Self::Body, types::Error>;
-
+    /// A copy of the value `res` refers to in the resource table, so a hostcall can use it without
+    /// holding the store.
     #[inline]
     fn get_resource<T: Clone + Send + 'static>(
         &mut self,
@@ -228,11 +231,33 @@ pub trait ComputeStore {
     ) -> Result<T, ResourceTableError> {
         self.with_ctx(|ctx| ctx.wasi_table.get(res).cloned())
     }
+
+    // The methods below are each used by only one interface, which their names start with.
+
+    /// For `cache`: whether the guest still has the body it was last given of the cached object
+    /// `found`. Only one body of a cached object may be read at a time.
+    fn cache_body_in_use(&mut self, found: &crate::cache::Found) -> bool;
+
+    /// For `cache`: gives the guest `body`, of the cached object `found`, and remembers it for
+    /// [`ComputeStore::cache_body_in_use`].
+    fn cache_give_body(
+        &mut self,
+        found: &mut crate::cache::Found,
+        body: crate::body::Body,
+    ) -> Result<Self::Body, types::Error>;
+
+    /// For `security.inspect`, which takes a request and its body but doesn't use them: checks
+    /// that both are valid handles.
+    fn security_validate_inspect_inputs(
+        &mut self,
+        req: Resource<Self::Request>,
+        body: &Self::GuestBody,
+    ) -> Result<(), types::Error>;
 }
 
 /// A [`ComputeStore`] that hostcalls can wait on.
 pub trait AsyncComputeStore: ComputeStore {
-    /// Reads all of `body`.
+    /// Reads all of `body`, which the guest handed over. The read waits outside the store.
     fn read_body(
         &mut self,
         body: Self::GuestBody,
@@ -265,7 +290,7 @@ impl ComputeStore for ComponentCtx {
         Ok(self.sandbox.insert_body(bytes.into()).into())
     }
 
-    fn validate_inspect_inputs(
+    fn security_validate_inspect_inputs(
         &mut self,
         req: Resource<Self::Request>,
         body: &Self::GuestBody,
@@ -283,7 +308,7 @@ impl ComputeStore for ComponentCtx {
             .is_some_and(|h| self.sandbox.body(h).is_ok())
     }
 
-    fn give_cache_body(
+    fn cache_give_body(
         &mut self,
         found: &mut crate::cache::Found,
         body: crate::body::Body,
