@@ -33,9 +33,10 @@ pub(crate) fn get(
     key: String,
 ) -> wasmtime::Result<Result<Option<Resource<SecretLookup>>, types::Error>> {
     s.with_ctx(|ctx| {
-        let store_name = match ctx.wasi_table.get(&store) {
-            Ok(name) => name,
-            Err(e) => return Ok(Err(e.into())),
+        // A bad handle is `invalid-argument`, as it was before stores moved into the resource
+        // table.
+        let Ok(store_name) = ctx.wasi_table.get(&store) else {
+            return Ok(Err(types::Error::InvalidArgument));
         };
         let found = ctx
             .sandbox
@@ -88,7 +89,12 @@ pub(crate) async fn plaintext(
 ) -> Result<Vec<u8>, types::Error> {
     // Map lookups, which don't wait, so they run in the store.
     s.with_ctx(|ctx| {
-        let plaintext = lookup_plaintext(&ctx.sandbox, ctx.wasi_table.get(&secret)?)?;
+        // As in `get`, a bad handle is `invalid-argument`.
+        let lookup = ctx
+            .wasi_table
+            .get(&secret)
+            .map_err(|_| types::Error::InvalidArgument)?;
+        let plaintext = lookup_plaintext(&ctx.sandbox, lookup)?;
         if plaintext.len() > usize::try_from(max_len).unwrap() {
             return Err(Error::BufferLengthError {
                 buf: "plaintext",
