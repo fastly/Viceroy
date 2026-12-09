@@ -39,9 +39,7 @@ pub(crate) fn get_item(
     key: &str,
     max_len: u64,
 ) -> Result<Option<String>, types::Error> {
-    let item = if let Some(item) = dict.contents.get(key) {
-        item
-    } else {
+    let Some(item) = dict.contents.get(key) else {
         return Ok(None);
     };
 

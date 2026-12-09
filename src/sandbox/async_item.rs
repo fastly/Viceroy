@@ -145,6 +145,10 @@ impl PendingCacheTask {
         match Arc::try_unwrap(self.0) {
             Ok(task) => task.into_inner().recv().await,
             Err(shared) => {
+                // Wait for the lookup in place, and take the task out only once it is complete,
+                // so that if this future is dropped while waiting, the entry is still there for
+                // the other holders. The task is complete by then, so `recv` returns its result
+                // without waiting.
                 let mut task = shared.lock().await;
                 task.await_ready().await;
                 std::mem::replace(
