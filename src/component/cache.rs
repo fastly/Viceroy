@@ -393,7 +393,10 @@ pub(crate) async fn get_age_ns(
 ) -> Result<Option<u64>, TrappableError> {
     with_cache_entry(s, entry, async |_, entry| {
         if let Some(found) = entry.found() {
-            Ok(Some(found.meta().age().as_nanos().try_into().unwrap()))
+            // The guest sets the initial age, so the age can pass `u64::MAX` nanoseconds.
+            Ok(Some(
+                found.meta().age().as_nanos().try_into().unwrap_or(u64::MAX),
+            ))
         } else {
             Ok(None)
         }
