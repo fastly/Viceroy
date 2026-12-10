@@ -1,5 +1,6 @@
 //! The `fastly:compute/secret-store` hostcalls, written once over [`ComputeStore`].
 
+use crate::component::trappable::{Trappable, TrappableError, TrappableOpenError};
 use {
     crate::component::{
         bindings::fastly::compute::types,
@@ -13,7 +14,7 @@ use {
 pub(crate) fn open(
     s: &mut impl ComputeStore,
     name: String,
-) -> Result<Resource<String>, types::OpenError> {
+) -> Result<Resource<String>, TrappableOpenError> {
     s.with_ctx(|ctx| {
         ctx.sandbox
             .secret_stores()
@@ -21,7 +22,7 @@ pub(crate) fn open(
             .ok_or(types::OpenError::NotFound)?;
         ctx.wasi_table
             .push(name)
-            .map_err(|_| types::OpenError::LimitExceeded)
+            .map_err(|_| types::OpenError::LimitExceeded.into())
     })
 }
 
@@ -31,12 +32,12 @@ pub(crate) fn get(
     s: &mut impl ComputeStore,
     store: Resource<String>,
     key: String,
-) -> wasmtime::Result<Result<Option<Resource<SecretLookup>>, types::Error>> {
+) -> Result<Option<Resource<SecretLookup>>, TrappableError> {
     s.with_ctx(|ctx| {
         // A bad handle is `invalid-argument`, as it was before stores moved into the resource
         // table.
         let Ok(store_name) = ctx.wasi_table.get(&store) else {
-            return Ok(Err(types::Error::InvalidArgument));
+            return Err(types::Error::InvalidArgument.into());
         };
         let found = ctx
             .sandbox
@@ -45,13 +46,18 @@ pub(crate) fn get(
             .and_then(|store| store.get_secret(&key))
             .is_some();
         if !found {
-            return Ok(Ok(None));
+            return Ok(None);
         }
         let lookup = SecretLookup::Standard {
             store_name: store_name.clone(),
             secret_name: key,
         };
-        Ok(Ok(Some(ctx.wasi_table.push(lookup)?)))
+        // A full table traps.
+        let lookup = ctx
+            .wasi_table
+            .push(lookup)
+            .map_err(|err| Trappable::Trap(err.into()))?;
+        Ok(Some(lookup))
     })
 }
 
@@ -86,7 +92,7 @@ pub(crate) async fn plaintext(
     s: &mut impl AsyncComputeStore,
     secret: Resource<SecretLookup>,
     max_len: u64,
-) -> Result<Vec<u8>, types::Error> {
+) -> Result<Vec<u8>, TrappableError> {
     // Map lookups, which don't wait, so they run in the store.
     s.with_ctx(|ctx| {
         // As in `get`, a bad handle is `invalid-argument`.
@@ -110,9 +116,10 @@ pub(crate) async fn plaintext(
 pub(crate) fn from_bytes(
     s: &mut impl ComputeStore,
     plaintext: Vec<u8>,
-) -> wasmtime::Result<Result<Resource<SecretLookup>, types::Error>> {
+) -> Result<Resource<SecretLookup>, TrappableError> {
     let lookup = SecretLookup::Injected { plaintext };
-    Ok(Ok(s.with_ctx(|ctx| ctx.wasi_table.push(lookup))?))
+    s.with_ctx(|ctx| ctx.wasi_table.push(lookup))
+        .map_err(|err| Trappable::Trap(err.into()))
 }
 
 pub(crate) fn drop_secret(

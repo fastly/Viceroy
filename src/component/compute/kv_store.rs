@@ -1,8 +1,10 @@
+use crate::component::trappable::{
+    Trappable, TrappableError, TrappableKvError, TrappableOpenError,
+};
 use {
     crate::component::bindings::fastly::compute::{
         http_body,
         kv_store::{self, InsertMode},
-        types,
     },
     crate::component::kv_store as shared,
     crate::{
@@ -27,20 +29,23 @@ impl kv_store::HostEntry for ComponentCtx {
     fn take_body(
         &mut self,
         rep: wasmtime::component::Resource<kv_store::Entry>,
-    ) -> Option<Resource<http_body::Body>> {
-        shared::take_body(self, rep).unwrap()
+    ) -> wasmtime::Result<Option<Resource<http_body::Body>>> {
+        Ok(shared::take_body(self, rep).unwrap())
     }
 
     fn metadata(
         &mut self,
         rep: wasmtime::component::Resource<kv_store::Entry>,
         max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         shared::metadata(self, rep, max_len)
     }
 
-    fn generation(&mut self, rep: wasmtime::component::Resource<kv_store::Entry>) -> u64 {
-        shared::generation(self, rep).unwrap()
+    fn generation(
+        &mut self,
+        rep: wasmtime::component::Resource<kv_store::Entry>,
+    ) -> wasmtime::Result<u64> {
+        Ok(shared::generation(self, rep).unwrap())
     }
 
     fn drop(
@@ -52,12 +57,14 @@ impl kv_store::HostEntry for ComponentCtx {
 }
 
 impl kv_store::Host for ComponentCtx {
+    fn convert_kv_error(&mut self, err: TrappableKvError) -> wasmtime::Result<kv_store::KvError> {
+        err.into_guest_error()
+    }
+
     async fn await_lookup(
         &mut self,
         handle: Resource<kv_store::PendingLookup>,
-    ) -> wasmtime::Result<
-        Result<Option<wasmtime::component::Resource<kv_store::Entry>>, kv_store::KvError>,
-    > {
+    ) -> Result<Option<wasmtime::component::Resource<kv_store::Entry>>, TrappableKvError> {
         let handle = KvStoreLookupHandle::from(handle).into();
         let resp = self
             .sandbox_mut()
@@ -65,19 +72,26 @@ impl kv_store::Host for ComponentCtx {
             .unwrap()
             .task()
             .recv()
-            .await?;
+            .await
+            .map_err(|err| Trappable::Trap(err.into()))?;
 
         match resp {
-            Ok(Some(value)) => Ok(Ok(Some(self.table().push(Entry::from(value))?))),
-            Ok(None) => Ok(Ok(None)),
-            Err(e) => Ok(Err(e.into())),
+            Ok(Some(value)) => {
+                let entry = self
+                    .table()
+                    .push(Entry::from(value))
+                    .map_err(|err| Trappable::Trap(err.into()))?;
+                Ok(Some(entry))
+            }
+            Ok(None) => Ok(None),
+            Err(e) => Err(e.into()),
         }
     }
 
     async fn await_insert(
         &mut self,
         handle: Resource<kv_store::PendingInsert>,
-    ) -> Result<(), kv_store::KvError> {
+    ) -> Result<(), TrappableKvError> {
         let handle = KvStoreInsertHandle::from(handle).into();
         let resp = self
             .sandbox_mut()
@@ -96,7 +110,7 @@ impl kv_store::Host for ComponentCtx {
     async fn await_delete(
         &mut self,
         handle: Resource<kv_store::PendingDelete>,
-    ) -> Result<bool, kv_store::KvError> {
+    ) -> Result<bool, TrappableKvError> {
         let handle = KvStoreDeleteHandle::from(handle).into();
         let resp = self
             .sandbox_mut()
@@ -115,7 +129,7 @@ impl kv_store::Host for ComponentCtx {
     async fn await_list(
         &mut self,
         handle: Resource<kv_store::PendingList>,
-    ) -> Result<Resource<kv_store::Body>, kv_store::KvError> {
+    ) -> Result<Resource<kv_store::Body>, TrappableKvError> {
         let handle = KvStoreListHandle::from(handle).into();
         let resp = self
             .sandbox_mut()
@@ -133,7 +147,7 @@ impl kv_store::Host for ComponentCtx {
 }
 
 impl kv_store::HostStore for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<kv_store::Store>, types::OpenError> {
+    fn open(&mut self, name: String) -> Result<Resource<kv_store::Store>, TrappableOpenError> {
         shared::open(self, name)
     }
 
@@ -141,7 +155,7 @@ impl kv_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<kv_store::Store>,
         key: String,
-    ) -> Result<Option<Resource<Entry>>, kv_store::KvError> {
+    ) -> Result<Option<Resource<Entry>>, TrappableKvError> {
         shared::lookup(self, store, key).await
     }
 
@@ -149,7 +163,7 @@ impl kv_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<kv_store::Store>,
         key: String,
-    ) -> Result<Resource<kv_store::PendingLookup>, types::Error> {
+    ) -> Result<Resource<kv_store::PendingLookup>, TrappableError> {
         let store = self.wasi_table.get(&store).unwrap();
         // just create a future that's already ready
         let fut = futures::future::ok(self.sandbox.obj_lookup(store.clone(), ObjectKey::new(key)?));
@@ -166,7 +180,7 @@ impl kv_store::HostStore for ComponentCtx {
         key: String,
         body_handle: Resource<kv_store::Body>,
         options: kv_store::InsertOptions,
-    ) -> Result<(), kv_store::KvError> {
+    ) -> Result<(), TrappableKvError> {
         shared::insert(self, store, key, body_handle, options).await
     }
 
@@ -176,7 +190,7 @@ impl kv_store::HostStore for ComponentCtx {
         key: String,
         body_handle: Resource<kv_store::Body>,
         options: kv_store::InsertOptions,
-    ) -> Result<Resource<kv_store::PendingInsert>, types::Error> {
+    ) -> Result<Resource<kv_store::PendingInsert>, TrappableError> {
         let body = self
             .sandbox_mut()
             .take_body(body_handle.into())?
@@ -218,7 +232,7 @@ impl kv_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<kv_store::Store>,
         key: String,
-    ) -> Result<bool, kv_store::KvError> {
+    ) -> Result<bool, TrappableKvError> {
         shared::delete(self, store, key).await
     }
 
@@ -226,7 +240,7 @@ impl kv_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<kv_store::Store>,
         key: String,
-    ) -> Result<Resource<kv_store::PendingDelete>, types::Error> {
+    ) -> Result<Resource<kv_store::PendingDelete>, TrappableError> {
         let store = self.wasi_table.get(&store).unwrap();
         // just create a future that's already ready
         let fut = futures::future::ok(self.sandbox.kv_delete(store.clone(), ObjectKey::new(key)?));
@@ -241,7 +255,7 @@ impl kv_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<kv_store::Store>,
         options: kv_store::ListOptions,
-    ) -> Result<Resource<kv_store::Body>, kv_store::KvError> {
+    ) -> Result<Resource<kv_store::Body>, TrappableKvError> {
         shared::list(self, store, options).await
     }
 
@@ -249,7 +263,7 @@ impl kv_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<kv_store::Store>,
         options: kv_store::ListOptions,
-    ) -> Result<Resource<kv_store::PendingList>, types::Error> {
+    ) -> Result<Resource<kv_store::PendingList>, TrappableError> {
         let store = self.wasi_table.get(&store).unwrap();
 
         let cursor = options.cursor;

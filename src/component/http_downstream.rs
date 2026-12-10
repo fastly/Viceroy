@@ -2,6 +2,7 @@
 //!
 //! The trait impls (`component::compute::http_downstream`) only call these.
 
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
         bindings::fastly::compute::{http_downstream as p2, types},
@@ -19,7 +20,7 @@ pub struct ExtraBotCategory {
 pub(crate) async fn fastly_key_is_valid<S: AsyncComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
-) -> Result<bool, types::Error> {
+) -> Result<bool, TrappableError> {
     s.with_ctx(|ctx| S::Request::check_fastly_key(ctx, h))
 }
 
@@ -57,7 +58,7 @@ pub(crate) fn downstream_server_ip_addr<S: ComputeStore>(
 pub(crate) fn downstream_client_ddos_detected<S: ComputeStore>(
     _s: &mut S,
     _h: Resource<S::Request>,
-) -> Result<bool, types::Error> {
+) -> Result<bool, TrappableError> {
     Ok(false)
 }
 /// Stubs for metadata that Viceroy does not support, as its downstream connections have no TLS.
@@ -70,7 +71,7 @@ macro_rules! no_tls_data {
                 s: &mut S,
                 h: Resource<S::Request>,
                 $($arg: $ty),*
-            ) -> Result<Option<$t>, types::Error> {
+            ) -> Result<Option<$t>, TrappableError> {
                 s.with_ctx(|ctx| {
                     let _ = S::Request::downstream_metadata(ctx, h)?;
                     Ok(None)
@@ -94,7 +95,7 @@ pub(crate) fn downstream_client_h2_fingerprint<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
     _max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     s.with_ctx(|ctx| {
         let _ = S::Request::downstream_metadata(ctx, h)?;
         Err(Error::MissingDownstreamMetadata.into())
@@ -104,14 +105,12 @@ pub(crate) fn downstream_client_request_id<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
     max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     s.with_ctx(|ctx| {
         let result = format!("{:032x}", S::Request::downstream_metadata(ctx, h)?.req_id);
 
         if result.len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(
-                u64::try_from(result.len()).unwrap(),
-            ));
+            return Err(types::Error::BufferLen(u64::try_from(result.len()).unwrap()).into());
         }
 
         Ok(result)
@@ -121,7 +120,7 @@ pub(crate) fn downstream_client_oh_fingerprint<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
     _max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     s.with_ctx(|ctx| {
         let _ = S::Request::downstream_metadata(ctx, h)?;
         Err(Error::MissingDownstreamMetadata.into())
@@ -131,14 +130,14 @@ pub(crate) fn downstream_compliance_region<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
     region_max_len: u64,
-) -> Result<Option<String>, types::Error> {
+) -> Result<Option<String>, TrappableError> {
     s.with_ctx(|ctx| {
         let region = &S::Request::downstream_metadata(ctx, h)?.compliance_region;
         let region_len = region.len();
 
         match u64::try_from(region_len) {
             Ok(region_len) if region_len <= region_max_len => Ok(Some(region.to_owned())),
-            too_large => Err(types::Error::BufferLen(too_large.unwrap_or(0))),
+            too_large => Err(types::Error::BufferLen(too_large.unwrap_or(0)).into()),
         }
     })
 }
@@ -147,16 +146,16 @@ pub(crate) fn downstream_original_header_names<S: ComputeStore>(
     h: Resource<S::Request>,
     max_len: u64,
     cursor: u32,
-) -> Result<(String, Option<u32>), types::Error> {
+) -> Result<(String, Option<u32>), TrappableError> {
     s.with_ctx(|ctx| {
         let headers = &S::Request::downstream_metadata(ctx, h)?.original_headers;
-        get_names(headers.keys(), max_len, cursor)
+        Ok(get_names(headers.keys(), max_len, cursor)?)
     })
 }
 pub(crate) fn downstream_original_header_count<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
-) -> Result<u32, types::Error> {
+) -> Result<u32, TrappableError> {
     s.with_ctx(|ctx| {
         Ok(S::Request::downstream_metadata(ctx, h)?
             .original_headers
@@ -168,7 +167,7 @@ pub(crate) fn downstream_original_header_count<S: ComputeStore>(
 pub(crate) fn downstream_bot_analyzed<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
-) -> Result<bool, types::Error> {
+) -> Result<bool, TrappableError> {
     s.with_ctx(|ctx| {
         let headers = &S::Request::downstream_metadata(ctx, h)?.original_headers;
         Ok(headers
@@ -180,7 +179,7 @@ pub(crate) fn downstream_bot_analyzed<S: ComputeStore>(
 pub(crate) fn downstream_bot_detected<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
-) -> Result<bool, types::Error> {
+) -> Result<bool, TrappableError> {
     s.with_ctx(|ctx| {
         let headers = &S::Request::downstream_metadata(ctx, h)?.original_headers;
         Ok(headers
@@ -193,7 +192,7 @@ pub(crate) fn downstream_bot_name<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
     max_len: u64,
-) -> Result<Option<String>, types::Error> {
+) -> Result<Option<String>, TrappableError> {
     s.with_ctx(|ctx| {
         let headers = &S::Request::downstream_metadata(ctx, h)?.original_headers;
         let name = headers
@@ -203,7 +202,7 @@ pub(crate) fn downstream_bot_name<S: ComputeStore>(
         if let Some(name) = &name
             && name.len() > max_len as usize
         {
-            Err(types::Error::LimitExceeded)
+            Err(types::Error::LimitExceeded.into())
         } else {
             Ok(name)
         }
@@ -213,7 +212,7 @@ pub(crate) fn downstream_bot_category<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
     max_len: u64,
-) -> Result<Option<String>, types::Error> {
+) -> Result<Option<String>, TrappableError> {
     s.with_ctx(|ctx| {
         let headers = &S::Request::downstream_metadata(ctx, h)?.original_headers;
         let name = headers
@@ -223,7 +222,7 @@ pub(crate) fn downstream_bot_category<S: ComputeStore>(
         if let Some(name) = &name
             && name.len() > max_len as usize
         {
-            Err(types::Error::LimitExceeded)
+            Err(types::Error::LimitExceeded.into())
         } else {
             Ok(name)
         }
@@ -232,7 +231,7 @@ pub(crate) fn downstream_bot_category<S: ComputeStore>(
 pub(crate) fn downstream_bot_category_kind<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
-) -> Result<Option<p2::BotCategory>, types::Error> {
+) -> Result<Option<p2::BotCategory>, TrappableError> {
     s.with_ctx(|ctx| {
         let kind = S::Request::downstream_metadata(ctx, h)?
             .original_headers
@@ -275,7 +274,7 @@ pub(crate) fn downstream_bot_category_kind<S: ComputeStore>(
 pub(crate) fn downstream_bot_verified<S: ComputeStore>(
     s: &mut S,
     h: Resource<S::Request>,
-) -> Result<Option<bool>, types::Error> {
+) -> Result<Option<bool>, TrappableError> {
     s.with_ctx(|ctx| {
         let headers = &S::Request::downstream_metadata(ctx, h)?.original_headers;
         Ok(headers.get("x-fastly-bot-analyzed").map(|a| a == "true"))
@@ -288,7 +287,7 @@ macro_rules! no_resvpnproxy_data {
             pub(crate) fn $name<S: ComputeStore>(
                 _s: &mut S,
                 _h: Resource<S::Request>,
-            ) -> Result<Option<bool>, types::Error> {
+            ) -> Result<Option<bool>, TrappableError> {
                 Ok(None)
             }
         )*
@@ -311,18 +310,20 @@ pub(crate) fn downstream_resvpnproxy_vpn_service_name<S: ComputeStore>(
     _s: &mut S,
     _h: Resource<S::Request>,
     _max_len: u64,
-) -> Result<Option<String>, types::Error> {
+) -> Result<Option<String>, TrappableError> {
     Ok(None)
 }
 pub(crate) fn downstream_visits_this_service<S: ComputeStore>(
     _s: &mut S,
-) -> Result<u64, types::Error> {
+) -> Result<u64, TrappableError> {
     Err(Error::Unsupported {
         msg: "`downstream_visits_this_service` not yet supported",
     }
     .into())
 }
-pub(crate) fn downstream_visits_this_pop<S: ComputeStore>(_s: &mut S) -> Result<u64, types::Error> {
+pub(crate) fn downstream_visits_this_pop<S: ComputeStore>(
+    _s: &mut S,
+) -> Result<u64, TrappableError> {
     Err(Error::Unsupported {
         msg: "`downstream_visits_this_pop` not yet supported",
     }

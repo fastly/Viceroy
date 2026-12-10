@@ -1,8 +1,6 @@
+use crate::component::trappable::TrappableError;
 use {
-    crate::component::{
-        bindings::fastly::compute::{purge, types},
-        purge as shared,
-    },
+    crate::component::{bindings::fastly::compute::purge, purge as shared},
     crate::linking::ComponentCtx,
     wasmtime::component::Resource,
 };
@@ -12,7 +10,7 @@ impl purge::Host for ComponentCtx {
         &mut self,
         surrogate_key: String,
         options: purge::PurgeOptions,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::purge_surrogate_key(self, surrogate_key, options).await
     }
 
@@ -21,7 +19,7 @@ impl purge::Host for ComponentCtx {
         surrogate_key: String,
         options: purge::PurgeOptions,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         shared::purge_surrogate_key_verbose(self, surrogate_key, options, max_len).await
     }
 }

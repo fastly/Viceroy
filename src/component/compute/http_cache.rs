@@ -1,5 +1,6 @@
+use crate::component::trappable::TrappableError;
 use {
-    crate::component::bindings::fastly::compute::{http_body, http_cache, types},
+    crate::component::bindings::fastly::compute::{http_body, http_cache},
     crate::{error::Error, linking::ComponentCtx},
     wasmtime::component::Resource,
 };
@@ -8,7 +9,7 @@ impl http_cache::Host for ComponentCtx {
     fn is_request_cacheable(
         &mut self,
         _req_handle: Resource<http_cache::Request>,
-    ) -> Result<bool, types::Error> {
+    ) -> Result<bool, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -19,14 +20,14 @@ impl http_cache::Host for ComponentCtx {
         &mut self,
         _req_handle: Resource<http_cache::Request>,
         _max_len: u64,
-    ) -> Result<Vec<u8>, types::Error> {
+    ) -> Result<Vec<u8>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
         .into())
     }
 
-    fn close_entry(&mut self, _handle: Resource<http_cache::Entry>) -> Result<(), types::Error> {
+    fn close_entry(&mut self, _handle: Resource<http_cache::Entry>) -> Result<(), TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -38,7 +39,7 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
     fn get_max_age_ns(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
-    ) -> http_cache::DurationNs {
+    ) -> wasmtime::Result<http_cache::DurationNs> {
         panic!("HTTP Cache API primitives not yet supported")
     }
 
@@ -46,7 +47,7 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
         _max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -56,21 +57,21 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
     fn get_initial_age_ns(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
-    ) -> http_cache::DurationNs {
+    ) -> wasmtime::Result<http_cache::DurationNs> {
         panic!("HTTP Cache API primitives not yet supported")
     }
 
     fn get_stale_while_revalidate_ns(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
-    ) -> http_cache::DurationNs {
+    ) -> wasmtime::Result<http_cache::DurationNs> {
         panic!("HTTP Cache API primitives not yet supported")
     }
 
     fn get_stale_if_error_ns(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
-    ) -> http_cache::DurationNs {
+    ) -> wasmtime::Result<http_cache::DurationNs> {
         panic!("HTTP Cache API primitives not yet supported")
     }
 
@@ -78,7 +79,7 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
         _max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -88,11 +89,14 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
     fn get_length(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
-    ) -> Option<http_cache::ObjectLength> {
+    ) -> wasmtime::Result<Option<http_cache::ObjectLength>> {
         panic!("HTTP Cache API primitives not yet supported")
     }
 
-    fn get_sensitive_data(&mut self, _rep: Resource<http_cache::SuggestedWriteOptions>) -> bool {
+    fn get_sensitive_data(
+        &mut self,
+        _rep: Resource<http_cache::SuggestedWriteOptions>,
+    ) -> wasmtime::Result<bool> {
         panic!("HTTP Cache API primitives not yet supported")
     }
 
@@ -118,7 +122,7 @@ impl http_cache::HostEntry for ComponentCtx {
         &mut self,
         _req_handle: Resource<http_cache::Request>,
         _options: http_cache::LookupOptions,
-    ) -> Result<Resource<http_cache::Entry>, types::Error> {
+    ) -> Result<Resource<http_cache::Entry>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -130,7 +134,7 @@ impl http_cache::HostEntry for ComponentCtx {
         _handle: Resource<http_cache::Entry>,
         _resp_handle: Resource<http_cache::Response>,
         _options: http_cache::WriteOptions,
-    ) -> Result<Resource<http_cache::Body>, types::Error> {
+    ) -> Result<Resource<http_cache::Body>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -142,7 +146,7 @@ impl http_cache::HostEntry for ComponentCtx {
         _handle: Resource<http_cache::Entry>,
         _resp_handle: Resource<http_cache::Response>,
         _options: http_cache::WriteOptions,
-    ) -> Result<(Resource<http_cache::Body>, Resource<http_cache::Entry>), types::Error> {
+    ) -> Result<(Resource<http_cache::Body>, Resource<http_cache::Entry>), TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -154,7 +158,7 @@ impl http_cache::HostEntry for ComponentCtx {
         _handle: Resource<http_cache::Entry>,
         _resp_handle: Resource<http_cache::Response>,
         _options: http_cache::WriteOptions,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -166,7 +170,7 @@ impl http_cache::HostEntry for ComponentCtx {
         _handle: Resource<http_cache::Entry>,
         _resp_handle: Resource<http_cache::Response>,
         _options: http_cache::WriteOptions,
-    ) -> Result<Resource<http_cache::Entry>, types::Error> {
+    ) -> Result<Resource<http_cache::Entry>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -177,7 +181,7 @@ impl http_cache::HostEntry for ComponentCtx {
         &mut self,
         _handle: Resource<http_cache::Entry>,
         _options: http_cache::WriteOptions,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -187,7 +191,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_suggested_backend_request(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<Resource<http_cache::Request>, types::Error> {
+    ) -> Result<Resource<http_cache::Request>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -198,7 +202,7 @@ impl http_cache::HostEntry for ComponentCtx {
         &mut self,
         _handle: Resource<http_cache::Entry>,
         _response: Resource<http_cache::Response>,
-    ) -> Result<Resource<http_cache::SuggestedWriteOptions>, types::Error> {
+    ) -> Result<Resource<http_cache::SuggestedWriteOptions>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -209,7 +213,7 @@ impl http_cache::HostEntry for ComponentCtx {
         &mut self,
         _handle: Resource<http_cache::Entry>,
         _response: Resource<http_cache::Response>,
-    ) -> Result<(http_cache::StorageAction, Resource<http_cache::Response>), types::Error> {
+    ) -> Result<(http_cache::StorageAction, Resource<http_cache::Response>), TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -220,7 +224,7 @@ impl http_cache::HostEntry for ComponentCtx {
         &mut self,
         _handle: Resource<http_cache::Entry>,
         _transform_for_client: u32,
-    ) -> Result<Option<(Resource<http_cache::Response>, Resource<http_body::Body>)>, types::Error>
+    ) -> Result<Option<(Resource<http_cache::Response>, Resource<http_body::Body>)>, TrappableError>
     {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
@@ -231,7 +235,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_state(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<http_cache::LookupState, types::Error> {
+    ) -> Result<http_cache::LookupState, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -241,7 +245,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_length(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<Option<http_cache::ObjectLength>, types::Error> {
+    ) -> Result<Option<http_cache::ObjectLength>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -251,7 +255,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_max_age_ns(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<Option<http_cache::DurationNs>, types::Error> {
+    ) -> Result<Option<http_cache::DurationNs>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -261,7 +265,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_stale_while_revalidate_ns(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<Option<http_cache::DurationNs>, types::Error> {
+    ) -> Result<Option<http_cache::DurationNs>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -271,7 +275,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_stale_if_error_ns(
         &mut self,
         _rep: Resource<http_cache::Entry>,
-    ) -> Result<Option<http_cache::DurationNs>, types::Error> {
+    ) -> Result<Option<http_cache::DurationNs>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -281,7 +285,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_age_ns(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<Option<http_cache::DurationNs>, types::Error> {
+    ) -> Result<Option<http_cache::DurationNs>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -291,7 +295,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_hits(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<Option<http_cache::CacheHitCount>, types::Error> {
+    ) -> Result<Option<http_cache::CacheHitCount>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -301,7 +305,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn get_sensitive_data(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -312,7 +316,7 @@ impl http_cache::HostEntry for ComponentCtx {
         &mut self,
         _handle: Resource<http_cache::Entry>,
         _max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -323,7 +327,7 @@ impl http_cache::HostEntry for ComponentCtx {
         &mut self,
         _handle: Resource<http_cache::Entry>,
         _max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -333,7 +337,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn transaction_abandon(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }
@@ -343,7 +347,7 @@ impl http_cache::HostEntry for ComponentCtx {
     fn transaction_choose_stale(
         &mut self,
         _handle: Resource<http_cache::Entry>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         Err(Error::Unsupported {
             msg: "HTTP Cache API primitives not yet supported",
         }

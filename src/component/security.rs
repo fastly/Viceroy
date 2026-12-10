@@ -1,5 +1,6 @@
 //! The `fastly:compute/security` hostcalls, written once over [`ComputeStore`].
 
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
         bindings::fastly::compute::{security, types},
@@ -18,7 +19,7 @@ pub(crate) fn inspect<S: ComputeStore>(
     ds_body: S::GuestBody,
     info: security::InspectOptions,
     buf_max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     // Make sure we're given valid handles, even though we won't use them.
     s.security_validate_inspect_inputs(ds_req, &ds_body)?;
     drop(ds_body);
@@ -30,7 +31,7 @@ fn ngwaf_response(
     sandbox: &Sandbox,
     info: security::InspectOptions,
     buf_max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     // For now, corp and workspace arguments are required to actually generate the hostname,
     // but in the future, the lookaside service will be generated using the customer ID, and
     // it will be okay for them to be unspecified or empty.
@@ -48,6 +49,6 @@ fn ngwaf_response(
 
     match u64::try_from(ngwaf_resp_len) {
         Ok(ngwaf_resp_len) if ngwaf_resp_len <= buf_max_len => Ok(ngwaf_resp),
-        too_large => Err(types::Error::BufferLen(too_large.unwrap_or(0))),
+        too_large => Err(types::Error::BufferLen(too_large.unwrap_or(0)).into()),
     }
 }

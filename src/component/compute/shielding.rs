@@ -1,6 +1,7 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
-        bindings::fastly::compute::{shielding, types},
+        bindings::fastly::compute::shielding,
         shielding::{self as shared, ShieldBackendOptions},
     },
     crate::linking::ComponentCtx,
@@ -8,7 +9,7 @@ use {
 };
 
 impl shielding::Host for ComponentCtx {
-    async fn shield_info(&mut self, name: String, max_len: u64) -> Result<String, types::Error> {
+    async fn shield_info(&mut self, name: String, max_len: u64) -> Result<String, TrappableError> {
         shared::shield_info(self, name, max_len).await
     }
 
@@ -16,7 +17,7 @@ impl shielding::Host for ComponentCtx {
         &mut self,
         target_shield: String,
         options: Option<Resource<ShieldBackendOptions>>,
-    ) -> Result<Resource<String>, types::Error> {
+    ) -> Result<Resource<String>, TrappableError> {
         shared::backend_for_shield(self, target_shield, options).await
     }
 }
@@ -38,8 +39,13 @@ impl shielding::HostShieldBackendOptions for ComponentCtx {
         shared::set_between_bytes_timeout(self, resource, timeout_ms)
     }
 
-    fn set_cache_key(&mut self, resource: Resource<ShieldBackendOptions>, cache_key: String) {
-        shared::set_cache_key(self, resource, cache_key).unwrap()
+    fn set_cache_key(
+        &mut self,
+        resource: Resource<ShieldBackendOptions>,
+        cache_key: String,
+    ) -> wasmtime::Result<()> {
+        shared::set_cache_key(self, resource, cache_key).unwrap();
+        Ok(())
     }
 
     fn new(&mut self) -> Result<Resource<ShieldBackendOptions>, wasmtime::Error> {

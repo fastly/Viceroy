@@ -1,7 +1,7 @@
 //! The `fastly:compute/shielding` hostcalls, written once over [`ComputeStore`].
 
-use crate::component::bindings::fastly::compute::types;
 use crate::component::bridge::{AsyncComputeStore, ComputeStore};
+use crate::component::trappable::TrappableError;
 use crate::config::Backend;
 use crate::error::Error;
 use crate::sandbox::Sandbox;
@@ -19,7 +19,7 @@ pub(crate) async fn shield_info(
     s: &mut impl AsyncComputeStore,
     name: String,
     max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     // Map lookups, which don't wait, so they run in the store.
     s.with_ctx(|ctx| {
         let running_on = ctx.sandbox.shielding_sites().is_local(&name);
@@ -66,7 +66,7 @@ pub(crate) async fn backend_for_shield(
     s: &mut impl AsyncComputeStore,
     target_shield: String,
     options: Option<Resource<ShieldBackendOptions>>,
-) -> Result<Resource<String>, types::Error> {
+) -> Result<Resource<String>, TrappableError> {
     s.with_ctx(|ctx| {
         // `u64::MAX` because we don't need to impose any extra constraints
         // on the length of the backend name string here.
@@ -132,7 +132,7 @@ fn register_shield_backend(
     name: &str,
     options: Option<Resource<ShieldBackendOptions>>,
     max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     let shield_uri = name;
     let options = options.map(|x| table.get_mut(&x)).transpose()?;
 

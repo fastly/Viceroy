@@ -2,6 +2,7 @@
 //! as a [`HostRequest`]. The others stay with the trait impls (`component::compute::http_req`),
 //! with the helpers below that take the sandbox.
 
+use crate::component::trappable::{TrappableError, TrappableErrorWithDetail};
 use {
     crate::component::{
         bindings::fastly::compute::{http_body, http_req, http_resp, http_types, types},
@@ -21,7 +22,7 @@ pub(crate) async fn redirect_to_websocket_proxy<S: AsyncComputeStore>(
     store: &mut S,
     req_handle: Resource<S::Request>,
     backend: Resource<String>,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let pending = store.with_ctx(|ctx| {
         let redirect_info = HandoffInfo {
             backend_name: ctx.wasi_table.get(&backend)?.clone(),
@@ -36,7 +37,7 @@ pub(crate) async fn redirect_to_grip_proxy<S: AsyncComputeStore>(
     store: &mut S,
     req_handle: Resource<S::Request>,
     backend: Resource<String>,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let pending = store.with_ctx(|ctx| {
         let redirect_info = HandoffInfo {
             backend_name: ctx.wasi_table.get(&backend)?.clone(),
@@ -53,7 +54,7 @@ pub(crate) async fn redirect_to_grip_proxy<S: AsyncComputeStore>(
 async fn finish_handoff<S: AsyncComputeStore>(
     store: &mut S,
     pending: Option<PendingHandoff>,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let Some(pending) = pending else {
         return Ok(());
     };
@@ -64,7 +65,7 @@ async fn finish_handoff<S: AsyncComputeStore>(
 pub(crate) fn upgrade_websocket(
     _sandbox: &mut Sandbox,
     _backend: &str,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     Err(Error::NotAvailable("WebSocket upgrade").into())
 }
 
@@ -73,7 +74,7 @@ pub(crate) async fn send(
     h: Resource<http_req::Request>,
     b: Resource<http_body::Body>,
     backend_name: &str,
-) -> Result<http_resp::ResponseWithBody, http_req::ErrorWithDetail> {
+) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
     // prepare the request
     let req_parts = sandbox.take_request_parts(h.into()).unwrap();
     let req_body = sandbox.take_body(b.into()).unwrap();
@@ -100,7 +101,7 @@ pub(crate) async fn send_uncached(
     h: Resource<http_req::Request>,
     b: Resource<http_body::Body>,
     backend_name: &str,
-) -> Result<http_resp::ResponseWithBody, http_req::ErrorWithDetail> {
+) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
     // This initial implementation ignores the error detail field
     send(sandbox, h, b, backend_name).await
 }
@@ -110,7 +111,7 @@ pub(crate) async fn send_async(
     h: Resource<http_req::Request>,
     b: Resource<http_body::Body>,
     backend_name: &str,
-) -> Result<Resource<http_req::PendingRequest>, types::Error> {
+) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
     // prepare the request
     let req_parts = sandbox.take_request_parts(h.into())?;
     let req_body = sandbox.take_body(b.into())?;
@@ -138,7 +139,7 @@ pub(crate) async fn send_async_uncached(
     h: Resource<http_req::Request>,
     b: Resource<http_body::Body>,
     backend_name: &str,
-) -> Result<Resource<http_req::PendingRequest>, types::Error> {
+) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
     send_async(sandbox, h, b, backend_name).await
 }
 
@@ -147,7 +148,7 @@ pub(crate) async fn send_async_uncached_streaming(
     h: Resource<http_req::Request>,
     b: Resource<http_body::Body>,
     backend_name: &str,
-) -> Result<Resource<http_req::PendingRequest>, types::Error> {
+) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
     send_async_streaming(sandbox, h, b, backend_name).await
 }
 
@@ -156,7 +157,7 @@ pub(crate) async fn send_async_streaming(
     h: Resource<http_req::Request>,
     b: Resource<http_body::Body>,
     backend_name: &str,
-) -> Result<Resource<http_req::PendingRequest>, types::Error> {
+) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
     // prepare the request
     let req_parts = sandbox.take_request_parts(h.into())?;
     let req_body = sandbox.begin_streaming(b.into())?;
@@ -190,10 +191,10 @@ pub(crate) fn get_uri<S: ComputeStore>(
     s: &mut S,
     req: Resource<S::Request>,
     max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     let uri = s.with_ctx(|ctx| S::Request::get_uri(ctx, req))?;
     if uri.len() > usize::try_from(max_len).unwrap() {
-        return Err(types::Error::BufferLen(u64::try_from(uri.len()).unwrap()));
+        return Err(types::Error::BufferLen(u64::try_from(uri.len()).unwrap()).into());
     }
     Ok(uri)
 }
@@ -202,23 +203,23 @@ pub(crate) fn set_uri<S: ComputeStore>(
     s: &mut S,
     req: Resource<S::Request>,
     uri: String,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     s.with_ctx(|ctx| S::Request::set_uri(ctx, req, uri))
 }
 
 pub(crate) fn get_version<S: ComputeStore>(
     s: &mut S,
     req: Resource<S::Request>,
-) -> Result<http_types::HttpVersion, types::Error> {
+) -> Result<http_types::HttpVersion, TrappableError> {
     let version = s.with_ctx(|ctx| S::Request::version(ctx, req))?;
-    http_types::HttpVersion::try_from(version)
+    Ok(http_types::HttpVersion::try_from(version)?)
 }
 
 pub(crate) fn set_version<S: ComputeStore>(
     s: &mut S,
     req: Resource<S::Request>,
     version: http_types::HttpVersion,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     s.with_ctx(|ctx| S::Request::set_version(ctx, req, hyper::Version::from(version)))
 }
 
@@ -226,7 +227,7 @@ pub(crate) fn set_cache_override<S: ComputeStore>(
     _s: &mut S,
     _req: Resource<S::Request>,
     _cache_override: http_req::CacheOverride,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     // For now, we ignore caching directives because we never cache anything
     Ok(())
 }
@@ -235,7 +236,7 @@ pub(crate) fn set_auto_decompress_response<S: ComputeStore>(
     s: &mut S,
     req: Resource<S::Request>,
     encodings: http_types::ContentEncodings,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     // NOTE: We're going to hide this flag in the extensions of the request in order to decrease
     // the book-keeping burden inside Sandbox. The flag will get picked up later, in `send_request`.
     s.with_ctx(|ctx| {
@@ -264,7 +265,7 @@ pub(crate) fn set_framing_headers_mode<S: ComputeStore>(
     s: &mut S,
     req: Resource<S::Request>,
     mode: http_types::FramingHeadersMode,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let normalized_mode = match mode {
         http_types::FramingHeadersMode::Automatic => {
             crate::wiggle_abi::types::FramingHeadersMode::Automatic

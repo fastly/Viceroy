@@ -1,3 +1,4 @@
+use crate::component::trappable::{TrappableError, TrappableTrailerError};
 use {
     crate::component::{
         bindings::fastly::compute::{http_body, types},
@@ -17,7 +18,14 @@ use {
 pub const MAX_HEADER_NAME_LEN: usize = (1 << 16) - 1;
 
 impl http_body::Host for ComponentCtx {
-    fn new(&mut self) -> Result<Resource<http_body::Body>, types::Error> {
+    fn convert_trailer_error(
+        &mut self,
+        err: TrappableTrailerError,
+    ) -> wasmtime::Result<http_body::TrailerError> {
+        err.into_guest_error()
+    }
+
+    fn new(&mut self) -> Result<Resource<http_body::Body>, TrappableError> {
         Ok(self.sandbox_mut().insert_body(Body::empty()).into())
     }
 
@@ -25,7 +33,7 @@ impl http_body::Host for ComponentCtx {
         &mut self,
         h: Resource<http_body::Body>,
         buf: Vec<u8>,
-    ) -> Result<u32, types::Error> {
+    ) -> Result<u32, TrappableError> {
         let h = h.into();
 
         // Validate the body handle and the buffer.
@@ -50,7 +58,7 @@ impl http_body::Host for ComponentCtx {
         &mut self,
         h: Resource<http_body::Body>,
         buf: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let h = h.into();
 
         // Validate the body handle and the buffer.
@@ -74,7 +82,7 @@ impl http_body::Host for ComponentCtx {
         &mut self,
         dest: Resource<http_body::Body>,
         src: Resource<http_body::Body>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         // Take the `src` body out of the sandbox, and get a mutable reference
         // to the `dest` body we will append to.
         let src = self.sandbox_mut().take_body(src.into())?;
@@ -96,7 +104,7 @@ impl http_body::Host for ComponentCtx {
         &mut self,
         h: Resource<http_body::Body>,
         chunk_size: u32,
-    ) -> Result<Vec<u8>, types::Error> {
+    ) -> Result<Vec<u8>, TrappableError> {
         let h = h.into();
 
         // only normal bodies (not streaming bodies) can be read from
@@ -108,7 +116,7 @@ impl http_body::Host for ComponentCtx {
         Ok(buffer)
     }
 
-    fn close(&mut self, h: Resource<http_body::Body>) -> Result<(), types::Error> {
+    fn close(&mut self, h: Resource<http_body::Body>) -> Result<(), TrappableError> {
         // Drop the body and pass up an error if the handle does not exist
         let h = h.into();
         if self.sandbox().is_streaming_body(h) {
@@ -120,13 +128,13 @@ impl http_body::Host for ComponentCtx {
         }
     }
 
-    fn get_known_length(&mut self, h: Resource<http_body::Body>) -> Option<u64> {
+    fn get_known_length(&mut self, h: Resource<http_body::Body>) -> wasmtime::Result<Option<u64>> {
         let h = h.into();
-        if self.sandbox().is_streaming_body(h) {
+        Ok(if self.sandbox().is_streaming_body(h) {
             None
         } else {
             self.sandbox_mut().body_mut(h).unwrap().len()
-        }
+        })
     }
 
     fn append_trailer(
@@ -134,7 +142,7 @@ impl http_body::Host for ComponentCtx {
         h: Resource<http_body::Body>,
         name: String,
         value: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         // Appending trailers is always allowed for bodies and streaming bodies.
         let h = h.into();
         if self.sandbox().is_streaming_body(h) {
@@ -161,7 +169,7 @@ impl http_body::Host for ComponentCtx {
         h: Resource<http_body::Body>,
         max_len: u64,
         cursor: u32,
-    ) -> Result<(String, Option<u32>), http_body::TrailerError> {
+    ) -> Result<(String, Option<u32>), TrappableTrailerError> {
         let h = h.into();
 
         // Read operations are not allowed on streaming bodies.
@@ -171,7 +179,7 @@ impl http_body::Host for ComponentCtx {
 
         let body = self.sandbox_mut().body_mut(h)?;
         if !body.trailers_ready {
-            return Err(http_body::TrailerError::NotAvailableYet);
+            return Err(http_body::TrailerError::NotAvailableYet.into());
         }
 
         let trailers = &body.trailers;
@@ -185,7 +193,7 @@ impl http_body::Host for ComponentCtx {
         h: Resource<http_body::Body>,
         name: String,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, http_body::TrailerError> {
+    ) -> Result<Option<Vec<u8>>, TrappableTrailerError> {
         let h = h.into();
 
         // Read operations are not allowed on streaming bodies.
@@ -195,7 +203,7 @@ impl http_body::Host for ComponentCtx {
 
         let body = self.sandbox_mut().body_mut(h)?;
         if !body.trailers_ready {
-            return Err(http_body::TrailerError::NotAvailableYet);
+            return Err(http_body::TrailerError::NotAvailableYet.into());
         }
 
         let trailers = &mut body.trailers;
@@ -229,7 +237,7 @@ impl http_body::Host for ComponentCtx {
         name: String,
         max_len: u64,
         cursor: u32,
-    ) -> Result<(Vec<u8>, Option<u32>), http_body::TrailerError> {
+    ) -> Result<(Vec<u8>, Option<u32>), TrappableTrailerError> {
         let h = h.into();
 
         // Read operations are not allowed on streaming bodies.
@@ -239,7 +247,7 @@ impl http_body::Host for ComponentCtx {
 
         let body = self.sandbox_mut().body_mut(h).unwrap();
         if !body.trailers_ready {
-            return Err(http_body::TrailerError::NotAvailableYet);
+            return Err(http_body::TrailerError::NotAvailableYet.into());
         }
 
         let trailers = &mut body.trailers;

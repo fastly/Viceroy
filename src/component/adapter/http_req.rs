@@ -1,8 +1,8 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::component::bindings::{
         fastly::adapter::adapter_http_req,
-        fastly::compute::http_downstream::Host as HttpDownstream,
-        fastly::compute::{http_req, types},
+        fastly::compute::http_downstream::Host as HttpDownstream, fastly::compute::http_req,
     },
     crate::linking::{ComponentCtx, SandboxView},
     wasmtime::component::Resource,
@@ -24,7 +24,7 @@ impl adapter_http_req::Host for ComponentCtx {
         &mut self,
         max_len: u64,
         cursor: u32,
-    ) -> Result<(String, Option<u32>), types::Error> {
+    ) -> Result<(String, Option<u32>), TrappableError> {
         HttpDownstream::downstream_original_header_names(
             self,
             self.ds_req_handle(),
@@ -33,7 +33,7 @@ impl adapter_http_req::Host for ComponentCtx {
         )
     }
 
-    fn original_header_count(&mut self) -> Result<u32, types::Error> {
+    fn original_header_count(&mut self) -> Result<u32, TrappableError> {
         let h = self.ds_req_handle();
         HttpDownstream::downstream_original_header_count(self, h)
     }
@@ -41,12 +41,12 @@ impl adapter_http_req::Host for ComponentCtx {
     fn downstream_tls_cipher_openssl_name(
         &mut self,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         let h = self.ds_req_handle();
         HttpDownstream::downstream_tls_cipher_openssl_name(self, h, max_len)
     }
 
-    fn downstream_tls_protocol(&mut self, max_len: u64) -> Result<Option<Vec<u8>>, types::Error> {
+    fn downstream_tls_protocol(&mut self, max_len: u64) -> Result<Option<Vec<u8>>, TrappableError> {
         let h = self.ds_req_handle();
         HttpDownstream::downstream_tls_protocol(self, h, max_len)
     }
@@ -54,7 +54,7 @@ impl adapter_http_req::Host for ComponentCtx {
     fn downstream_tls_raw_client_certificate_deprecated(
         &mut self,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         let h = self.ds_req_handle();
         HttpDownstream::downstream_tls_raw_client_certificate(self, h, max_len)
     }

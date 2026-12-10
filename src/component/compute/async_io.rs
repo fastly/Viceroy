@@ -29,31 +29,34 @@ impl async_io::Host for ComponentCtx {
         &mut self,
         hs: Vec<Resource<async_io::Pollable>>,
         timeout_ms: u32,
-    ) -> Option<u32> {
+    ) -> wasmtime::Result<Option<u32>> {
         let select_fut = self.sandbox_mut().select_impl(hs.into_iter().map(|i| {
             crate::sandbox::AsyncItemHandle::from(wiggle_abi::types::AsyncItemHandle::from(i))
         }));
 
-        tokio::time::timeout(Duration::from_millis(timeout_ms as u64), select_fut)
-            .await
-            .ok()
-            .map(|h| h.unwrap() as u32)
+        Ok(
+            tokio::time::timeout(Duration::from_millis(timeout_ms as u64), select_fut)
+                .await
+                .ok()
+                .map(|h| h.unwrap() as u32),
+        )
     }
 }
 
 impl async_io::HostPollable for ComponentCtx {
-    fn new_ready(&mut self) -> Resource<async_io::Pollable> {
-        wiggle_abi::types::AsyncItemHandle::from(self.sandbox_mut().new_ready()).into()
+    fn new_ready(&mut self) -> wasmtime::Result<Resource<async_io::Pollable>> {
+        Ok(wiggle_abi::types::AsyncItemHandle::from(self.sandbox_mut().new_ready()).into())
     }
 
-    fn is_ready(&mut self, handle: Resource<async_io::Pollable>) -> bool {
+    fn is_ready(&mut self, handle: Resource<async_io::Pollable>) -> wasmtime::Result<bool> {
         let handle = wiggle_abi::types::AsyncItemHandle::from(handle);
-        self.sandbox_mut()
+        Ok(self
+            .sandbox_mut()
             .async_item_mut(handle.into())
             .unwrap()
             .await_ready()
             .now_or_never()
-            .is_some()
+            .is_some())
     }
 
     fn drop(&mut self, handle: Resource<async_io::Pollable>) -> wasmtime::Result<()> {

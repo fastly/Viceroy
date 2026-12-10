@@ -1,6 +1,7 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::{
-        component::bindings::fastly::compute::{http_body, http_req, http_resp, types},
+        component::bindings::fastly::compute::{http_body, http_req, http_resp},
         downstream::DownstreamMetadata,
         handoff::HandoffRequestInfo,
         linking::ComponentCtx,
@@ -16,7 +17,7 @@ pub trait HostRequest: Sized + 'static {
     fn downstream_metadata(
         ctx: &ComponentCtx,
         h: Resource<Self>,
-    ) -> Result<&DownstreamMetadata, types::Error>;
+    ) -> Result<&DownstreamMetadata, TrappableError>;
 
     /// Like [`HostRequest::downstream_metadata`], but `None` for any failure, including a bad
     /// handle.
@@ -27,42 +28,46 @@ pub trait HostRequest: Sized + 'static {
 
     /// Whether the request's `Fastly-Key` header holds one of the keys Viceroy is configured to
     /// accept.
-    fn check_fastly_key(ctx: &ComponentCtx, h: Resource<Self>) -> Result<bool, types::Error>;
+    fn check_fastly_key(ctx: &ComponentCtx, h: Resource<Self>) -> Result<bool, TrappableError>;
 
     /// The request's URI.
-    fn get_uri(ctx: &ComponentCtx, h: Resource<Self>) -> Result<String, types::Error>;
+    fn get_uri(ctx: &ComponentCtx, h: Resource<Self>) -> Result<String, TrappableError>;
 
     /// Sets the request's URI, failing if `uri` doesn't parse.
-    fn set_uri(ctx: &mut ComponentCtx, h: Resource<Self>, uri: String) -> Result<(), types::Error>;
+    fn set_uri(
+        ctx: &mut ComponentCtx,
+        h: Resource<Self>,
+        uri: String,
+    ) -> Result<(), TrappableError>;
 
     /// The request's HTTP version.
-    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, types::Error>;
+    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, TrappableError>;
 
     /// Sets the request's HTTP version.
     fn set_version(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
         version: http::Version,
-    ) -> Result<(), types::Error>;
+    ) -> Result<(), TrappableError>;
 
     /// The request's extensions, where Viceroy keeps its own data about the request.
     fn extensions_mut(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
-    ) -> Result<&mut http::Extensions, types::Error>;
+    ) -> Result<&mut http::Extensions, TrappableError>;
 
     /// The request's details for a handoff, or `None` if `h` isn't a request.
     fn handoff_info(ctx: &ComponentCtx, h: Resource<Self>) -> Option<HandoffRequestInfo>;
 
     /// A copy of the request's headers.
-    fn headers(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::HeaderMap, types::Error>;
+    fn headers(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::HeaderMap, TrappableError>;
 }
 
 impl HostRequest for http_req::Request {
     fn downstream_metadata(
         ctx: &ComponentCtx,
         h: Resource<Self>,
-    ) -> Result<&DownstreamMetadata, types::Error> {
+    ) -> Result<&DownstreamMetadata, TrappableError> {
         Ok(ctx
             .sandbox
             .downstream_metadata(h.into())?
@@ -76,22 +81,26 @@ impl HostRequest for http_req::Request {
         ctx.sandbox.downstream_metadata(h.into()).ok()?
     }
 
-    fn check_fastly_key(ctx: &ComponentCtx, h: Resource<Self>) -> Result<bool, types::Error> {
+    fn check_fastly_key(ctx: &ComponentCtx, h: Resource<Self>) -> Result<bool, TrappableError> {
         ctx.sandbox.check_fastly_key(h.into()).map_err(Into::into)
     }
 
-    fn get_uri(ctx: &ComponentCtx, h: Resource<Self>) -> Result<String, types::Error> {
+    fn get_uri(ctx: &ComponentCtx, h: Resource<Self>) -> Result<String, TrappableError> {
         let req = ctx.sandbox.request_parts(h.into())?;
         Ok(req.uri.to_string())
     }
 
-    fn set_uri(ctx: &mut ComponentCtx, h: Resource<Self>, uri: String) -> Result<(), types::Error> {
+    fn set_uri(
+        ctx: &mut ComponentCtx,
+        h: Resource<Self>,
+        uri: String,
+    ) -> Result<(), TrappableError> {
         let req = ctx.sandbox.request_parts_mut(h.into())?;
         req.uri = http::Uri::try_from(uri.as_bytes())?;
         Ok(())
     }
 
-    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, types::Error> {
+    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, TrappableError> {
         let req = ctx.sandbox.request_parts(h.into())?;
         Ok(req.version)
     }
@@ -100,7 +109,7 @@ impl HostRequest for http_req::Request {
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
         version: http::Version,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let req = ctx.sandbox.request_parts_mut(h.into())?;
         req.version = version;
         Ok(())
@@ -109,7 +118,7 @@ impl HostRequest for http_req::Request {
     fn extensions_mut(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
-    ) -> Result<&mut http::Extensions, types::Error> {
+    ) -> Result<&mut http::Extensions, TrappableError> {
         Ok(&mut ctx.sandbox.request_parts_mut(h.into())?.extensions)
     }
 
@@ -123,7 +132,7 @@ impl HostRequest for http_req::Request {
             .map(HandoffRequestInfo::from_parts)
     }
 
-    fn headers(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::HeaderMap, types::Error> {
+    fn headers(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::HeaderMap, TrappableError> {
         let parts = ctx.sandbox.request_parts(h.into())?;
         Ok(parts.headers.clone())
     }
@@ -133,32 +142,34 @@ impl HostRequest for http_req::Request {
 /// written over it.
 pub trait HostResponse: Sized + 'static {
     /// The response's HTTP version.
-    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, types::Error>;
+    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, TrappableError>;
 
     /// Sets the response's HTTP version.
     fn set_version(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
         version: http::Version,
-    ) -> Result<(), types::Error>;
+    ) -> Result<(), TrappableError>;
 
     /// The response's extensions, where Viceroy keeps its own data about the response.
-    fn extensions(ctx: &ComponentCtx, h: Resource<Self>)
-    -> Result<&http::Extensions, types::Error>;
+    fn extensions(
+        ctx: &ComponentCtx,
+        h: Resource<Self>,
+    ) -> Result<&http::Extensions, TrappableError>;
 
     /// Like [`HostResponse::extensions`], mutably.
     fn extensions_mut(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
-    ) -> Result<&mut http::Extensions, types::Error>;
+    ) -> Result<&mut http::Extensions, TrappableError>;
 
     /// Returns the reason phrase stored on the response (set by the guest or received from a
     /// backend), and empty if there is none.
-    fn reason_phrase(ctx: &ComponentCtx, h: Resource<Self>) -> Result<Vec<u8>, types::Error>;
+    fn reason_phrase(ctx: &ComponentCtx, h: Resource<Self>) -> Result<Vec<u8>, TrappableError>;
 }
 
 impl HostResponse for http_resp::Response {
-    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, types::Error> {
+    fn version(ctx: &ComponentCtx, h: Resource<Self>) -> Result<http::Version, TrappableError> {
         let resp = ctx.sandbox.response_parts(h.into())?;
         Ok(resp.version)
     }
@@ -167,7 +178,7 @@ impl HostResponse for http_resp::Response {
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
         version: http::Version,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let resp = ctx.sandbox.response_parts_mut(h.into())?;
         resp.version = version;
         Ok(())
@@ -176,18 +187,18 @@ impl HostResponse for http_resp::Response {
     fn extensions(
         ctx: &ComponentCtx,
         h: Resource<Self>,
-    ) -> Result<&http::Extensions, types::Error> {
+    ) -> Result<&http::Extensions, TrappableError> {
         Ok(&ctx.sandbox.response_parts(h.into())?.extensions)
     }
 
     fn extensions_mut(
         ctx: &mut ComponentCtx,
         h: Resource<Self>,
-    ) -> Result<&mut http::Extensions, types::Error> {
+    ) -> Result<&mut http::Extensions, TrappableError> {
         Ok(&mut ctx.sandbox.response_parts_mut(h.into())?.extensions)
     }
 
-    fn reason_phrase(ctx: &ComponentCtx, h: Resource<Self>) -> Result<Vec<u8>, types::Error> {
+    fn reason_phrase(ctx: &ComponentCtx, h: Resource<Self>) -> Result<Vec<u8>, TrappableError> {
         let resp = ctx.sandbox.response_parts(h.into())?;
         Ok(crate::http::get_reason_phrase(resp).to_vec())
     }
@@ -244,7 +255,7 @@ pub trait ComputeStore {
         &mut self,
         found: &mut crate::cache::Found,
         body: crate::body::Body,
-    ) -> Result<Self::Body, types::Error>;
+    ) -> Result<Self::Body, TrappableError>;
 
     /// For `security.inspect`, which takes a request and its body but doesn't use them: checks
     /// that both are valid handles.
@@ -252,7 +263,7 @@ pub trait ComputeStore {
         &mut self,
         req: Resource<Self::Request>,
         body: &Self::GuestBody,
-    ) -> Result<(), types::Error>;
+    ) -> Result<(), TrappableError>;
 }
 
 /// A [`ComputeStore`] that hostcalls can wait on.
@@ -294,7 +305,7 @@ impl ComputeStore for ComponentCtx {
         &mut self,
         req: Resource<Self::Request>,
         body: &Self::GuestBody,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let _ = self.sandbox.request_parts(req.into())?;
         let _ = self.sandbox.body(Resource::new_borrow(body.rep()).into())?;
         Ok(())
@@ -312,7 +323,7 @@ impl ComputeStore for ComponentCtx {
         &mut self,
         found: &mut crate::cache::Found,
         body: crate::body::Body,
-    ) -> Result<Self::Body, types::Error> {
+    ) -> Result<Self::Body, TrappableError> {
         let handle = self.sandbox.insert_body(body);
         // Finalize by committing the handle as "the last read".
         found.last_body_handle = Some(handle);

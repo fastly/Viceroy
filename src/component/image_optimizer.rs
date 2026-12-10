@@ -1,5 +1,6 @@
 //! The `fastly:compute/image-optimizer` hostcalls, written once over [`ComputeStore`].
 
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
         bindings::fastly::compute::{image_optimizer, types},
@@ -19,9 +20,9 @@ pub(crate) fn send_to_image_optimizer<S: ComputeStore, Resp>(
     origin_image_request: Resource<S::Request>,
     origin_image_request_backend: Resource<String>,
     _io_transform_config: image_optimizer::ImageOptimizerTransformOptions,
-) -> Result<Resp, types::Error> {
+) -> Result<Resp, TrappableError> {
     let backend = s.get_resource(&origin_image_request_backend);
     s.discard_request(origin_image_request);
     backend?;
-    Err(types::Error::Unsupported)
+    Err(types::Error::Unsupported.into())
 }
