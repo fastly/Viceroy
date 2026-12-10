@@ -36,7 +36,7 @@ impl backend::HostBackend for ComponentCtx {
     }
 
     fn get_name(&mut self, name: Resource<String>) -> wasmtime::Result<String> {
-        Ok(shared::name(self, &name).unwrap())
+        shared::name(self, &name)
     }
 
     fn is_healthy(
@@ -152,7 +152,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: String,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::override_host(self, &config, value).unwrap();
+        shared::dynamic_backend_options::override_host(self, &config, value)?;
         Ok(())
     }
 
@@ -161,7 +161,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::connect_timeout(self, &config, value).unwrap();
+        shared::dynamic_backend_options::connect_timeout(self, &config, value)?;
         Ok(())
     }
 
@@ -170,7 +170,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::first_byte_timeout(self, &config, value).unwrap();
+        shared::dynamic_backend_options::first_byte_timeout(self, &config, value)?;
         Ok(())
     }
 
@@ -179,7 +179,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::between_bytes_timeout(self, &config, value).unwrap();
+        shared::dynamic_backend_options::between_bytes_timeout(self, &config, value)?;
         Ok(())
     }
 
@@ -188,7 +188,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: bool,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::use_tls(self, &config, value).unwrap();
+        shared::dynamic_backend_options::use_tls(self, &config, value)?;
         Ok(())
     }
 
@@ -197,7 +197,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: backend::TlsVersion,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::tls_min_version(self, &config, value).unwrap();
+        shared::dynamic_backend_options::tls_min_version(self, &config, value)?;
         Ok(())
     }
 
@@ -206,7 +206,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: backend::TlsVersion,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::tls_max_version(self, &config, value).unwrap();
+        shared::dynamic_backend_options::tls_max_version(self, &config, value)?;
         Ok(())
     }
 
@@ -215,7 +215,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: String,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::cert_hostname(self, &config, value).unwrap();
+        shared::dynamic_backend_options::cert_hostname(self, &config, value)?;
         Ok(())
     }
 
@@ -224,7 +224,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: String,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::ca_certificate(self, &config, value).unwrap();
+        shared::dynamic_backend_options::ca_certificate(self, &config, value)?;
         Ok(())
     }
 
@@ -233,7 +233,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: String,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::tls_ciphers(self, &config, value).unwrap();
+        shared::dynamic_backend_options::tls_ciphers(self, &config, value)?;
         Ok(())
     }
 
@@ -242,7 +242,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: String,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::sni_hostname(self, &config, value).unwrap();
+        shared::dynamic_backend_options::sni_hostname(self, &config, value)?;
         Ok(())
     }
 
@@ -252,8 +252,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         client_cert: String,
         client_key: Resource<backend::Secret>,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::client_cert(self, &config, client_cert, &client_key)
-            .unwrap();
+        shared::dynamic_backend_options::client_cert(self, &config, client_cert, &client_key)?;
         Ok(())
     }
 
@@ -262,7 +261,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::http_keepalive_time_ms(self, &config, value).unwrap();
+        shared::dynamic_backend_options::http_keepalive_time_ms(self, &config, value)?;
         Ok(())
     }
 
@@ -271,7 +270,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::tcp_keepalive_enable(self, &config, value).unwrap();
+        shared::dynamic_backend_options::tcp_keepalive_enable(self, &config, value)?;
         Ok(())
     }
 
@@ -280,7 +279,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::tcp_keepalive_interval_secs(self, &config, value).unwrap();
+        shared::dynamic_backend_options::tcp_keepalive_interval_secs(self, &config, value)?;
         Ok(())
     }
 
@@ -289,7 +288,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::tcp_keepalive_probes(self, &config, value).unwrap();
+        shared::dynamic_backend_options::tcp_keepalive_probes(self, &config, value)?;
         Ok(())
     }
 
@@ -298,7 +297,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::tcp_keepalive_time_secs(self, &config, value).unwrap();
+        shared::dynamic_backend_options::tcp_keepalive_time_secs(self, &config, value)?;
         Ok(())
     }
 
@@ -307,7 +306,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::max_connections(self, &config, value).unwrap();
+        shared::dynamic_backend_options::max_connections(self, &config, value)?;
         Ok(())
     }
 
@@ -316,7 +315,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::max_use(self, &config, value).unwrap();
+        shared::dynamic_backend_options::max_use(self, &config, value)?;
         Ok(())
     }
 
@@ -325,7 +324,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: u32,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::max_lifetime_ms(self, &config, value).unwrap();
+        shared::dynamic_backend_options::max_lifetime_ms(self, &config, value)?;
         Ok(())
     }
 
@@ -334,7 +333,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: bool,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::grpc(self, &config, value).unwrap();
+        shared::dynamic_backend_options::grpc(self, &config, value)?;
         Ok(())
     }
 
@@ -343,7 +342,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: bool,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::pooling(self, &config, value).unwrap();
+        shared::dynamic_backend_options::pooling(self, &config, value)?;
         Ok(())
     }
 
@@ -352,7 +351,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: bool,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::prefer_ipv6(self, &config, value).unwrap();
+        shared::dynamic_backend_options::prefer_ipv6(self, &config, value)?;
         Ok(())
     }
 
@@ -361,7 +360,7 @@ impl backend::HostDynamicBackendOptions for ComponentCtx {
         config: Resource<backend::DynamicBackendOptions>,
         value: Resource<backend::HealthcheckOptions>,
     ) -> wasmtime::Result<()> {
-        shared::dynamic_backend_options::healthcheck(self, &config, value).unwrap();
+        shared::dynamic_backend_options::healthcheck(self, &config, value)?;
         Ok(())
     }
 

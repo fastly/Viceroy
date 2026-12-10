@@ -16,7 +16,6 @@ use {
         status::InvalidStatusCode,
         uri::InvalidUri,
     },
-    wasmtime_wasi::ResourceTableError,
 };
 
 impl types::Error {
@@ -136,18 +135,6 @@ impl From<KvStoreError> for TrappableError {
                 types::Error::InvalidArgument.into()
             }
         }
-    }
-}
-
-impl From<ResourceTableError> for types::Error {
-    fn from(err: ResourceTableError) -> Self {
-        panic!("{}", err)
-    }
-}
-
-impl From<ResourceTableError> for KvError {
-    fn from(_: ResourceTableError) -> Self {
-        KvError::InternalError
     }
 }
 

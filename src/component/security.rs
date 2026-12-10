@@ -35,11 +35,10 @@ fn ngwaf_response(
     // For now, corp and workspace arguments are required to actually generate the hostname,
     // but in the future, the lookaside service will be generated using the customer ID, and
     // it will be okay for them to be unspecified or empty.
-    if info.corp.is_none() || info.workspace.is_none() {
+    let (Some(corp), Some(workspace)) = (info.corp, info.workspace) else {
         return Err(Error::InvalidArgument.into());
-    }
-
-    if info.corp.unwrap().is_empty() || info.workspace.unwrap().is_empty() {
+    };
+    if corp.is_empty() || workspace.is_empty() {
         return Err(Error::InvalidArgument.into());
     }
 

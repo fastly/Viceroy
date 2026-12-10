@@ -133,7 +133,7 @@ impl http_body::Host for ComponentCtx {
         Ok(if self.sandbox().is_streaming_body(h) {
             None
         } else {
-            self.sandbox_mut().body_mut(h).unwrap().len()
+            self.sandbox_mut().body_mut(h)?.len()
         })
     }
 
@@ -245,7 +245,7 @@ impl http_body::Host for ComponentCtx {
             return Err(Error::InvalidArgument.into());
         }
 
-        let body = self.sandbox_mut().body_mut(h).unwrap();
+        let body = self.sandbox_mut().body_mut(h)?;
         if !body.trailers_ready {
             return Err(http_body::TrailerError::NotAvailableYet.into());
         }

@@ -21,7 +21,7 @@ impl async_io::Host for ComponentCtx {
                 .map(|i| wiggle_abi::types::AsyncItemHandle::from(i).into()),
         );
 
-        let h = select_fut.await.unwrap();
+        let h = select_fut.await?;
         Ok(h as u32)
     }
 
@@ -34,12 +34,10 @@ impl async_io::Host for ComponentCtx {
             crate::sandbox::AsyncItemHandle::from(wiggle_abi::types::AsyncItemHandle::from(i))
         }));
 
-        Ok(
-            tokio::time::timeout(Duration::from_millis(timeout_ms as u64), select_fut)
-                .await
-                .ok()
-                .map(|h| h.unwrap() as u32),
-        )
+        match tokio::time::timeout(Duration::from_millis(timeout_ms as u64), select_fut).await {
+            Ok(h) => Ok(Some(h? as u32)),
+            Err(_elapsed) => Ok(None),
+        }
     }
 }
 
@@ -52,8 +50,7 @@ impl async_io::HostPollable for ComponentCtx {
         let handle = wiggle_abi::types::AsyncItemHandle::from(handle);
         Ok(self
             .sandbox_mut()
-            .async_item_mut(handle.into())
-            .unwrap()
+            .async_item_mut(handle.into())?
             .await_ready()
             .now_or_never()
             .is_some())
@@ -65,7 +62,7 @@ impl async_io::HostPollable for ComponentCtx {
         // Use `.take_async_item` instead of manipulating
         // `self.sandbox_mut().async_items` directly, so that any extra state
         // associated with the item is also cleared.
-        let _ = self.sandbox_mut().take_async_item(handle).unwrap();
+        let _ = self.sandbox_mut().take_async_item(handle)?;
 
         Ok(())
     }

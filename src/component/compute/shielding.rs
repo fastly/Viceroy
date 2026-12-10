@@ -44,7 +44,7 @@ impl shielding::HostShieldBackendOptions for ComponentCtx {
         resource: Resource<ShieldBackendOptions>,
         cache_key: String,
     ) -> wasmtime::Result<()> {
-        shared::set_cache_key(self, resource, cache_key).unwrap();
+        shared::set_cache_key(self, resource, cache_key)?;
         Ok(())
     }
 

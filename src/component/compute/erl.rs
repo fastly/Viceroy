@@ -13,7 +13,7 @@ impl erl::HostRateCounter for ComponentCtx {
     }
 
     fn get_name(&mut self, rc: Resource<String>) -> wasmtime::Result<String> {
-        Ok(shared::get_name(self, rc).unwrap())
+        shared::get_name(self, rc)
     }
 
     async fn check_rate(
@@ -67,7 +67,7 @@ impl erl::HostPenaltyBox for ComponentCtx {
     }
 
     fn get_name(&mut self, pb: Resource<String>) -> wasmtime::Result<String> {
-        Ok(shared::get_name(self, pb).unwrap())
+        shared::get_name(self, pb)
     }
 
     async fn add(

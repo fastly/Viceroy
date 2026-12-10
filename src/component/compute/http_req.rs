@@ -42,7 +42,7 @@ impl http_req::Host for ComponentCtx {
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
     ) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send(&mut self.sandbox, h, b, backend_name).await
     }
@@ -53,7 +53,7 @@ impl http_req::Host for ComponentCtx {
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
     ) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_uncached(&mut self.sandbox, h, b, backend_name).await
     }
@@ -64,7 +64,7 @@ impl http_req::Host for ComponentCtx {
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
     ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async(&mut self.sandbox, h, b, backend_name).await
     }
@@ -75,7 +75,7 @@ impl http_req::Host for ComponentCtx {
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
     ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async_uncached(&mut self.sandbox, h, b, backend_name).await
     }
@@ -86,7 +86,7 @@ impl http_req::Host for ComponentCtx {
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
     ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async_uncached_streaming(
             &mut self.sandbox,
@@ -103,7 +103,7 @@ impl http_req::Host for ComponentCtx {
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
     ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async_streaming(&mut self.sandbox, h, b, backend_name)
             .await
@@ -115,8 +115,7 @@ impl http_req::Host for ComponentCtx {
     ) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
         let pending_req = self
             .sandbox_mut()
-            .take_pending_request(h.into())
-            .unwrap()
+            .take_pending_request(h.into())?
             .recv()
             .await
             .map_err(TrappableError::from)
@@ -133,7 +132,7 @@ impl http_req::Host for ComponentCtx {
     }
 
     fn upgrade_websocket(&mut self, backend: Resource<String>) -> Result<(), TrappableError> {
-        let backend = self.wasi_table.get(&backend).unwrap();
+        let backend = self.wasi_table.get(&backend)?;
         crate::component::http_req::upgrade_websocket(&mut self.sandbox, backend)
     }
 }
@@ -221,7 +220,7 @@ impl http_req::HostRequest for ComponentCtx {
         max_len: u64,
         cursor: u32,
     ) -> Result<(Vec<u8>, Option<u32>), TrappableError> {
-        let headers = &self.sandbox().request_parts(h.into()).unwrap().headers;
+        let headers = &self.sandbox().request_parts(h.into())?.headers;
 
         let (buf, next) = get_values(headers, &name, max_len, cursor)?;
 

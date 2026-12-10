@@ -76,8 +76,8 @@ pub(crate) async fn send(
     backend_name: &str,
 ) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
     // prepare the request
-    let req_parts = sandbox.take_request_parts(h.into()).unwrap();
-    let req_body = sandbox.take_body(b.into()).unwrap();
+    let req_parts = sandbox.take_request_parts(h.into())?;
+    let req_body = sandbox.take_body(b.into())?;
     let req = Request::from_parts(req_parts, req_body);
     let backend = sandbox
         .backend(backend_name)

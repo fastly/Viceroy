@@ -6,9 +6,12 @@
 //! Bindgen hands the error to the matching `convert_*` method, which gives the guest its error
 //! or traps.
 
-use crate::{
-    component::bindings::fastly::compute::{acl, http_body, http_req, kv_store, types},
-    error::HandleError,
+use {
+    crate::{
+        component::bindings::fastly::compute::{acl, http_body, http_req, kv_store, types},
+        error::HandleError,
+    },
+    wasmtime_wasi::ResourceTableError,
 };
 
 /// A component hostcall's error: an error of the WIT error type `E` for the guest, or a trap.
@@ -75,6 +78,14 @@ impl<E> From<wasmtime::Error> for Trappable<E> {
 /// before it failed.
 impl<E> From<HandleError> for Trappable<E> {
     fn from(err: HandleError) -> Self {
+        Trappable::Trap(err.into())
+    }
+}
+
+/// A resource table error traps, as for [`HandleError`]. That includes a full table: the guest
+/// has leaked resources, and carrying on in that state does more harm than ending it.
+impl<E> From<ResourceTableError> for Trappable<E> {
+    fn from(err: ResourceTableError) -> Self {
         Trappable::Trap(err.into())
     }
 }

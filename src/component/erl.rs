@@ -13,7 +13,7 @@ pub(crate) fn open(
     s: &mut impl ComputeStore,
     name: String,
 ) -> Result<Resource<String>, TrappableOpenError> {
-    Ok(s.with_ctx(|ctx| ctx.wasi_table.push(name).unwrap()))
+    s.with_ctx(|ctx| Ok(ctx.wasi_table.push(name)?))
 }
 
 pub(crate) fn get_name(s: &mut impl ComputeStore, h: Resource<String>) -> wasmtime::Result<String> {

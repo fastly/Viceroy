@@ -269,7 +269,7 @@ impl http_resp::HostResponse for ComponentCtx {
                     return Err(Error::InvalidArgument.into());
                 }
 
-                let headers = &self.sandbox().response_parts(h.into()).unwrap().headers;
+                let headers = &self.sandbox().response_parts(h.into())?.headers;
 
                 let (buf, next) = get_values(headers, &name, max_len, cursor)?;
 
@@ -397,14 +397,14 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         resp_handle: Resource<http_resp::Response>,
     ) -> wasmtime::Result<Option<types::IpAddress>> {
-        Ok(shared::get_remote_ip_addr(self, resp_handle).unwrap())
+        shared::get_remote_ip_addr(self, resp_handle)
     }
 
     fn get_remote_port(
         &mut self,
         resp_handle: Resource<http_resp::Response>,
     ) -> wasmtime::Result<Option<u16>> {
-        Ok(shared::get_remote_port(self, resp_handle).unwrap())
+        shared::get_remote_port(self, resp_handle)
     }
 
     fn drop(&mut self, _response: Resource<http_resp::Response>) -> wasmtime::Result<()> {

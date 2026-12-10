@@ -34,7 +34,7 @@ pub(crate) async fn lookup<S: AsyncComputeStore>(
     ip_addr: types::IpAddress,
 ) -> Result<Option<S::Body>, TrappableAclError> {
     // The ACL is shared, so the lookup runs without holding the store.
-    let acl = s.get_resource(&acl).unwrap();
+    let acl = s.get_resource(&acl)?;
     match acl.lookup(ip_addr.into()) {
         Some(entry) => {
             let body =

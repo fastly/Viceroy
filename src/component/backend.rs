@@ -629,7 +629,7 @@ pub(crate) fn open(
         if !exists(&mut ctx.sandbox, &name) {
             return Err(types::OpenError::NotFound.into());
         }
-        Ok(ctx.wasi_table.push(name).unwrap())
+        Ok(ctx.wasi_table.push(name)?)
     })
 }
 

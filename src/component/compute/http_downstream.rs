@@ -43,14 +43,14 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
     ) -> wasmtime::Result<Option<types::IpAddress>> {
-        Ok(shared::downstream_client_ip_addr(self, h).unwrap())
+        shared::downstream_client_ip_addr(self, h)
     }
 
     fn downstream_server_ip_addr(
         &mut self,
         h: Resource<http_req::Request>,
     ) -> wasmtime::Result<Option<types::IpAddress>> {
-        Ok(shared::downstream_server_ip_addr(self, h).unwrap())
+        shared::downstream_server_ip_addr(self, h)
     }
 
     fn downstream_client_ddos_detected(
@@ -322,7 +322,7 @@ impl http_downstream::HostExtraBotCategory for ComponentCtx {
         &mut self,
         h: wasmtime::component::Resource<ExtraBotCategory>,
     ) -> wasmtime::Result<u32> {
-        Ok(shared::extra_bot_category_as_raw(self, h).unwrap_or_default())
+        shared::extra_bot_category_as_raw(self, h)
     }
 
     fn drop(&mut self, h: wasmtime::component::Resource<ExtraBotCategory>) -> wasmtime::Result<()> {

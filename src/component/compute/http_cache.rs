@@ -40,7 +40,7 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
     ) -> wasmtime::Result<http_cache::DurationNs> {
-        panic!("HTTP Cache API primitives not yet supported")
+        wasmtime::bail!("HTTP Cache API primitives not yet supported")
     }
 
     fn get_vary_rule(
@@ -58,21 +58,21 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
     ) -> wasmtime::Result<http_cache::DurationNs> {
-        panic!("HTTP Cache API primitives not yet supported")
+        wasmtime::bail!("HTTP Cache API primitives not yet supported")
     }
 
     fn get_stale_while_revalidate_ns(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
     ) -> wasmtime::Result<http_cache::DurationNs> {
-        panic!("HTTP Cache API primitives not yet supported")
+        wasmtime::bail!("HTTP Cache API primitives not yet supported")
     }
 
     fn get_stale_if_error_ns(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
     ) -> wasmtime::Result<http_cache::DurationNs> {
-        panic!("HTTP Cache API primitives not yet supported")
+        wasmtime::bail!("HTTP Cache API primitives not yet supported")
     }
 
     fn get_surrogate_keys(
@@ -90,14 +90,14 @@ impl http_cache::HostSuggestedWriteOptions for ComponentCtx {
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
     ) -> wasmtime::Result<Option<http_cache::ObjectLength>> {
-        panic!("HTTP Cache API primitives not yet supported")
+        wasmtime::bail!("HTTP Cache API primitives not yet supported")
     }
 
     fn get_sensitive_data(
         &mut self,
         _rep: Resource<http_cache::SuggestedWriteOptions>,
     ) -> wasmtime::Result<bool> {
-        panic!("HTTP Cache API primitives not yet supported")
+        wasmtime::bail!("HTTP Cache API primitives not yet supported")
     }
 
     fn drop(&mut self, _rep: Resource<http_cache::SuggestedWriteOptions>) -> wasmtime::Result<()> {

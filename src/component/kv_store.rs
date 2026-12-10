@@ -52,7 +52,7 @@ fn stores(
     store: Resource<ObjectStoreKey>,
 ) -> Result<(ObjectStores, ObjectStoreKey), TrappableKvError> {
     s.with_ctx(|ctx| {
-        let key = ctx.wasi_table.get(&store).unwrap().clone();
+        let key = ctx.wasi_table.get(&store)?.clone();
         Ok((ctx.sandbox.kv_store().clone(), key))
     })
 }

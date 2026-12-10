@@ -1,6 +1,6 @@
 //! The `fastly:compute/secret-store` hostcalls, written once over [`ComputeStore`].
 
-use crate::component::trappable::{Trappable, TrappableError, TrappableOpenError};
+use crate::component::trappable::{TrappableError, TrappableOpenError};
 use {
     crate::component::{
         bindings::fastly::compute::types,
@@ -26,8 +26,7 @@ pub(crate) fn open(
     })
 }
 
-/// Looks up a secret. Like the store, it is in the resource table until the guest drops it, and
-/// a full table traps.
+/// Looks up a secret. Like the store, it is in the resource table until the guest drops it.
 pub(crate) fn get(
     s: &mut impl ComputeStore,
     store: Resource<String>,
@@ -52,12 +51,7 @@ pub(crate) fn get(
             store_name: store_name.clone(),
             secret_name: key,
         };
-        // A full table traps.
-        let lookup = ctx
-            .wasi_table
-            .push(lookup)
-            .map_err(|err| Trappable::Trap(err.into()))?;
-        Ok(Some(lookup))
+        Ok(Some(ctx.wasi_table.push(lookup)?))
     })
 }
 
@@ -112,14 +106,14 @@ pub(crate) async fn plaintext(
     })
 }
 
-/// A secret from the guest's bytes. A full resource table traps.
+/// A secret from the guest's bytes. Like a looked-up secret, it is in the resource table until the
+/// guest drops it.
 pub(crate) fn from_bytes(
     s: &mut impl ComputeStore,
     plaintext: Vec<u8>,
 ) -> Result<Resource<SecretLookup>, TrappableError> {
     let lookup = SecretLookup::Injected { plaintext };
-    s.with_ctx(|ctx| ctx.wasi_table.push(lookup))
-        .map_err(|err| Trappable::Trap(err.into()))
+    Ok(s.with_ctx(|ctx| ctx.wasi_table.push(lookup))?)
 }
 
 pub(crate) fn drop_secret(

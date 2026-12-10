@@ -42,7 +42,7 @@ impl log::HostEndpoint for ComponentCtx {
     }
 
     fn write(&mut self, h: Resource<log::Endpoint>, msg: Vec<u8>) -> wasmtime::Result<()> {
-        let endpoint = self.sandbox().log_endpoint(h.into()).unwrap();
+        let endpoint = self.sandbox().log_endpoint(h.into())?;
         // The log API is infallible, so if we get an error, warn about it
         // rather than bubbling it up through the log API.
         match endpoint.write_entry(&msg) {
