@@ -6,7 +6,10 @@
 //! Bindgen hands the error to the matching `convert_*` method, which gives the guest its error
 //! or traps.
 
-use crate::component::bindings::fastly::compute::{acl, http_body, http_req, kv_store, types};
+use crate::{
+    component::bindings::fastly::compute::{acl, http_body, http_req, kv_store, types},
+    error::HandleError,
+};
 
 /// A component hostcall's error: an error of the WIT error type `E` for the guest, or a trap.
 #[derive(Debug)]
@@ -23,6 +26,14 @@ impl<E> Trappable<E> {
         match self {
             Trappable::Error(err) => Ok(err),
             Trappable::Trap(err) => Err(err),
+        }
+    }
+
+    /// The same error for the guest, converted with `f`, or the same trap.
+    pub fn map<F>(self, f: impl FnOnce(E) -> F) -> Trappable<F> {
+        match self {
+            Trappable::Error(err) => Trappable::Error(f(err)),
+            Trappable::Trap(err) => Trappable::Trap(err),
         }
     }
 
@@ -45,10 +56,26 @@ pub type TrappableTrailerError = Trappable<http_body::TrailerError>;
 pub type TrappableErrorWithDetail = Trappable<http_req::ErrorWithDetail>;
 pub type TrappableKvError = Trappable<kv_store::KvError>;
 
+impl TrappableError {
+    /// The error with no `send-error-detail`.
+    pub fn with_empty_detail(self) -> TrappableErrorWithDetail {
+        self.map(types::Error::with_empty_detail)
+    }
+}
+
 /// A Wasmtime error, such as a trap from a nested call, traps.
 impl<E> From<wasmtime::Error> for Trappable<E> {
     fn from(err: wasmtime::Error) -> Self {
         Trappable::Trap(err)
+    }
+}
+
+/// A handle that isn't in the sandbox traps. A guest can't name one of its own: Wasmtime checks
+/// the guest's handles, so this is a host bug, and the hostcall may have changed some state
+/// before it failed.
+impl<E> From<HandleError> for Trappable<E> {
+    fn from(err: HandleError) -> Self {
+        Trappable::Trap(err.into())
     }
 }
 

@@ -28,7 +28,7 @@ pub(crate) async fn redirect_to_websocket_proxy<S: AsyncComputeStore>(
             backend_name: ctx.wasi_table.get(&backend)?.clone(),
             request_info: S::Request::handoff_info(ctx, req_handle),
         };
-        Ok::<_, types::Error>(ctx.sandbox.start_redirect_to_backend(redirect_info)?)
+        Ok::<_, TrappableError>(ctx.sandbox.start_redirect_to_backend(redirect_info)?)
     })?;
     finish_handoff(store, pending).await
 }
@@ -43,7 +43,7 @@ pub(crate) async fn redirect_to_grip_proxy<S: AsyncComputeStore>(
             backend_name: ctx.wasi_table.get(&backend)?.clone(),
             request_info: S::Request::handoff_info(ctx, req_handle),
         };
-        Ok::<_, types::Error>(ctx.sandbox.start_redirect_to_pushpin(redirect_info)?)
+        Ok::<_, TrappableError>(ctx.sandbox.start_redirect_to_pushpin(redirect_info)?)
     })?;
     finish_handoff(store, pending).await
 }
@@ -82,16 +82,16 @@ pub(crate) async fn send(
     let backend = sandbox
         .backend(backend_name)
         .ok_or_else(|| Error::UnknownBackend(backend_name.to_owned()))
-        .map_err(Into::into)
-        .map_err(types::Error::with_empty_detail)?;
+        .map_err(TrappableError::from)
+        .map_err(TrappableError::with_empty_detail)?;
 
     // synchronously send the request
     // This initial implementation ignores the error detail field
     let tls_config = sandbox.tls_config();
     let resp = upstream::send_request(req, backend, backend_name, tls_config)
         .await
-        .map_err(Into::into)
-        .map_err(types::Error::with_empty_detail)?;
+        .map_err(TrappableError::from)
+        .map_err(TrappableError::with_empty_detail)?;
     let (resp_handle, body_handle) = sandbox.insert_response(resp);
     Ok((resp_handle.into(), body_handle.into()))
 }

@@ -262,3 +262,9 @@ impl<T: Into<types::Error>> From<T> for http_body::TrailerError {
         Self::Error(err.into())
     }
 }
+
+impl From<Error> for TrappableTrailerError {
+    fn from(err: Error) -> Self {
+        TrappableError::from(err).map(http_body::TrailerError::Error)
+    }
+}
