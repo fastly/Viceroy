@@ -662,7 +662,8 @@ impl FastlyCache for Sandbox {
     ) -> Result<types::CacheDurationNs, Error> {
         let entry = self.cache_entry_mut(handle).await?;
         if let Some(found) = entry.found() {
-            Ok(found.meta().age().as_nanos().try_into().unwrap())
+            // The guest sets the initial age, so the age can pass `u64::MAX` nanoseconds.
+            Ok(found.meta().age().as_nanos().try_into().unwrap_or(u64::MAX))
         } else {
             Err(Error::CacheError(crate::cache::Error::Missing))
         }
