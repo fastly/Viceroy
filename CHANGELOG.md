@@ -7,6 +7,12 @@
 - Add no-op stubs for the `fastly_http_resp::transport_cwnd_hint_set` and
   `fastly_http_resp::transport_cc_algo_hint_set` hostcalls.
 
+- Add a `--gdbstub [ADDR:]PORT` flag for debugging guests at the Wasm level with LLDB, like
+  `wasmtime run -g`: each guest execution (each request, for `serve`) starts paused until a
+  Wasm-enabled LLDB connects with `process connect --plugin wasm connect://127.0.0.1:PORT`, and can
+  then be stepped through with breakpoints and source-level variables. Viceroy builds Wasmtime's
+  gdbstub debugger component from a vendored copy in `wasm_abi/gdbstub`.
+
 ## 0.23.0 (2026-12-01)
 
 - Support `fastly_http_resp::reason_phrase_get` for reading backend HTTP/1 reason phrases.

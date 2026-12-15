@@ -2748,6 +2748,7 @@ dependencies = [
  "wasm-metadata",
  "wasmparser 0.262.0",
  "wasmtime",
+ "wasmtime-internal-debugger",
  "wasmtime-wasi",
  "wasmtime-wasi-io",
  "wasmtime-wasi-nn",
@@ -3134,6 +3135,20 @@ dependencies = [
  "wasmtime-internal-core 46.0.3",
  "wasmtime-internal-unwinder",
  "wasmtime-internal-versioned-export-macros",
+]
+
+[[package]]
+name = "wasmtime-internal-debugger"
+version = "46.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84ffc6d21bb84bae6bcb5cc72c475783c9a367cf7a31ddc95d960976197f00d7"
+dependencies = [
+ "async-trait",
+ "log",
+ "tokio",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wasmtime-wasi-io",
 ]
 
 [[package]]

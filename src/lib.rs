@@ -13,6 +13,7 @@ mod async_io;
 mod body_tee;
 mod collecting_body;
 pub mod component;
+mod debugger;
 mod downstream;
 mod execute;
 mod guest_profile;
@@ -29,6 +30,7 @@ mod upstream;
 pub mod wiggle_abi;
 
 pub use {
+    debugger::parse_gdbstub_addr,
     error::Error,
     execute::BacktraceDetails,
     execute::ExecuteCtx,

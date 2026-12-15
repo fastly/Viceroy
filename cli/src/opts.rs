@@ -149,6 +149,19 @@ pub struct SharedArgs {
     /// compilation slower.
     #[arg(short = 'g', long = "debug-info")]
     debug_info: bool,
+    /// Debug the guest at the Wasm level with LLDB, by serving the GDB remote protocol on the
+    /// given TCP address.
+    ///
+    /// Accepts a port number (e.g. `1234`), which listens on localhost only, or a full
+    /// `ADDR:PORT`. Each guest execution (the program for `run`, or each request for `serve`)
+    /// starts paused until a debugger connects, with
+    /// `process connect --plugin wasm connect://127.0.0.1:1234` in a Wasm-enabled LLDB.
+    /// Requests are handled one at a time while debugging.
+    ///
+    /// This instruments the compiled guest, which makes it slower, and cannot be combined with
+    /// guest profiling.
+    #[arg(long = "gdbstub", value_name = "[ADDR:]PORT", value_parser = viceroy_lib::parse_gdbstub_addr)]
+    gdbstub: Option<SocketAddr>,
     /// Do not symbolize wasm backtrace frames, like `WASMTIME_BACKTRACE_DETAILS=0`.
     ///
     /// Trap messages then have no source locations, which makes guests that start many threads
@@ -277,6 +290,11 @@ impl SharedArgs {
     /// Whether to generate native debug information for the guest.
     pub fn debug_info(&self) -> bool {
         self.debug_info
+    }
+
+    /// The address to serve the gdbstub debugger on, if any.
+    pub fn gdbstub(&self) -> Option<SocketAddr> {
+        self.gdbstub
     }
 
     /// How to symbolize wasm backtrace frames. The flag wins, then `WASMTIME_BACKTRACE_DETAILS`.

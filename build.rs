@@ -1,19 +1,22 @@
-//! Supplies the component adapter binaries that `src/adapt.rs` embeds.
+//! Supplies the wasm binaries that `viceroy-lib` embeds: the component adapter
+//! binaries that `src/adapt.rs` uses, and the gdbstub debugger component that
+//! `src/debugger.rs` uses.
 //!
-//! The adapter lives in `wasm_abi/adapter` as its own cargo workspace, built
-//! for `wasm32-unknown-unknown` in four variants. Rather than commit those
-//! binaries — which differ between platforms and go stale whenever someone
-//! forgets to rebuild them — this script produces them, and `src/adapt.rs`
-//! reads them out of `OUT_DIR`.
+//! Each lives in `wasm_abi` as its own cargo workspace: the adapter in
+//! `wasm_abi/adapter`, built for `wasm32-unknown-unknown` in four variants, and
+//! the gdbstub component in `wasm_abi/gdbstub`, built for `wasm32-wasip2`.
+//! Rather than commit those binaries — which differ between platforms and go
+//! stale whenever someone forgets to rebuild them — this script produces them,
+//! and the library reads them out of `OUT_DIR`.
 //!
 //! There are two ways that happens:
 //!
-//! * In a checkout, the adapter sources are present, so every variant is
-//!   rebuilt from them. Editing the adapter, or any of the WITs it binds
-//!   against, rebuilds the embedded wasm on the next `cargo build`.
+//! * In a checkout, the sources are present, so every variant is rebuilt from
+//!   them. Editing the sources, or any of the WITs they bind against, rebuilds
+//!   the embedded wasm on the next `cargo build`.
 //!
-//! * In a published crate they are not: `wasm_abi/adapter` is deliberately
-//!   left out of the `include` list in `Cargo.toml`. The prebuilt binaries
+//! * In a published crate they are not: the workspaces are deliberately left
+//!   out of the `include` list in `Cargo.toml`. The prebuilt binaries
 //!   shipped in `wasm_abi/data` are used instead, so that building
 //!   `viceroy-lib` from crates.io needs neither a wasm target nor network
 //!   access. (docs.rs, in particular, builds offline.)
@@ -27,27 +30,41 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Where `cargo package` looks for the prebuilt adapter binaries, relative to
+/// Where `cargo package` looks for the prebuilt wasm binaries, relative to
 /// the manifest directory. The `include` list in `Cargo.toml` and the entry in
 /// `.gitignore` name the same directory; neither can read a constant.
 const PACKAGED_DATA_DIR: &str = "wasm_abi/data";
 
-/// Set this to any non-empty value to have the freshly built adapter binaries
+/// Set this to any non-empty value to have the freshly built wasm binaries
 /// installed into [`PACKAGED_DATA_DIR`] as well as `OUT_DIR`, for release
 /// packaging. It is a flag rather than a destination because there is only one
 /// directory the packaged crate ever reads them back from.
 const STAGE_ENV: &str = "VICEROY_STAGE_ADAPTER";
 
-/// One build of the adapter: the cargo profile to build it under, the feature
-/// flags that go with that profile, and the name `src/adapt.rs` expects to
-/// find the result under.
+/// A cargo workspace under `wasm_abi` that produces embedded wasm binaries.
+struct Workspace {
+    /// The workspace directory, relative to the manifest directory.
+    dir: &'static str,
+    /// The package to build.
+    package: &'static str,
+    /// The target to build it for.
+    target: &'static str,
+    /// The file name cargo gives the built wasm.
+    artifact: &'static str,
+    /// The builds to make of it.
+    variants: &'static [Variant],
+}
+
+/// One build of a workspace: the cargo profile to build it under, the feature
+/// flags that go with that profile, and the name the library expects to find
+/// the result under.
 struct Variant {
     profile: &'static str,
     features: &'static [&'static str],
     output: &'static str,
 }
 
-const VARIANTS: &[Variant] = &[
+const ADAPTER_VARIANTS: &[Variant] = &[
     // The normal adapter, which includes the exports.
     Variant {
         profile: "release",
@@ -78,20 +95,58 @@ const VARIANTS: &[Variant] = &[
     },
 ];
 
+const WORKSPACES: &[Workspace] = &[
+    Workspace {
+        dir: "wasm_abi/adapter",
+        package: "viceroy-component-adapter",
+        target: "wasm32-unknown-unknown",
+        artifact: "viceroy_component_adapter.wasm",
+        variants: ADAPTER_VARIANTS,
+    },
+    // Wasmtime's gdbstub debugger component, which serves the GDB remote
+    // protocol to LLDB for `--gdbstub`. See `wasm_abi/gdbstub/README.md`.
+    Workspace {
+        dir: "wasm_abi/gdbstub",
+        package: "viceroy-gdbstub-component",
+        target: "wasm32-wasip2",
+        artifact: "viceroy_gdbstub_component.wasm",
+        variants: &[Variant {
+            profile: "release",
+            features: &[],
+            output: "viceroy-gdbstub-component.wasm",
+        }],
+    },
+];
+
 fn main() -> Result<(), Box<dyn Error>> {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
-    let adapter_dir = manifest_dir.join("wasm_abi/adapter");
 
     println!("cargo::rerun-if-env-changed={STAGE_ENV}");
 
-    if adapter_dir.join("Cargo.toml").is_file() {
-        // Changing the adapter's manifest or lockfile changes what gets built,
+    for workspace in WORKSPACES {
+        supply(&manifest_dir, &out_dir, workspace)?;
+    }
+
+    Ok(())
+}
+
+/// Put every variant of `workspace` into `OUT_DIR`, building it from source if
+/// the source is present and copying the packaged prebuilt binary otherwise.
+fn supply(
+    manifest_dir: &Path,
+    out_dir: &Path,
+    workspace: &Workspace,
+) -> Result<(), Box<dyn Error>> {
+    let source_dir = manifest_dir.join(workspace.dir);
+
+    if source_dir.join("Cargo.toml").is_file() {
+        // Changing the workspace's manifest or lockfile changes what gets built,
         // but neither shows up in the dep-info that `build_variant` reads.
         for manifest in ["Cargo.toml", "Cargo.lock"] {
             println!(
                 "cargo::rerun-if-changed={}",
-                adapter_dir.join(manifest).display()
+                source_dir.join(manifest).display()
             );
         }
 
@@ -103,8 +158,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .map_err(|e| format!("creating {}: {e}", package_dir.display()))?;
         }
 
-        for variant in VARIANTS {
-            let built = build_variant(&adapter_dir, variant)?;
+        for variant in workspace.variants {
+            let built = build_variant(&source_dir, workspace, variant)?;
             install(&built, &out_dir.join(variant.output))?;
             if let Some(package_dir) = &package_dir {
                 install(&built, &package_dir.join(variant.output))?;
@@ -112,16 +167,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     } else {
         let data_dir = manifest_dir.join(PACKAGED_DATA_DIR);
-        for variant in VARIANTS {
+        for variant in workspace.variants {
             let prebuilt = data_dir.join(variant.output);
             println!("cargo::rerun-if-changed={}", prebuilt.display());
             if !prebuilt.is_file() {
                 return Err(format!(
-                    "{} is missing, and there is no adapter source at {} to build it from. \
+                    "{} is missing, and there is no source at {} to build it from. \
                      A published crate is supposed to ship this file; if this is a checkout, \
-                     the adapter sources have gone missing.",
+                     the sources have gone missing.",
                     prebuilt.display(),
-                    adapter_dir.display(),
+                    source_dir.display(),
                 )
                 .into());
             }
@@ -132,37 +187,41 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Build one variant of the adapter, returning the path of the wasm it
+/// Build one variant of a workspace, returning the path of the wasm it
 /// produced.
-fn build_variant(adapter_dir: &Path, variant: &Variant) -> Result<PathBuf, Box<dyn Error>> {
+fn build_variant(
+    source_dir: &Path,
+    workspace: &Workspace,
+    variant: &Variant,
+) -> Result<PathBuf, Box<dyn Error>> {
     // Each variant uses a distinct profile, so a single target directory holds
-    // all four without them invalidating each other. Keeping it inside the
-    // adapter's own workspace means the four builds are shared across every
-    // profile of the outer build instead of being repeated per `OUT_DIR`.
-    let target_dir = adapter_dir.join("target");
+    // all of them without them invalidating each other. Keeping it inside the
+    // workspace itself means the builds are shared across every profile of
+    // the outer build instead of being repeated per `OUT_DIR`.
+    let target_dir = source_dir.join("target");
 
-    // `CARGO` is the cargo running this build script, so the adapter is built
+    // `CARGO` is the cargo running this build script, so the wasm is built
     // with the same toolchain as everything else, whether or not cargo is on
     // `PATH`.
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
 
     let status = Command::new(cargo)
-        .current_dir(adapter_dir)
+        .current_dir(source_dir)
         .arg("build")
         .arg("--locked")
-        .arg("--package=viceroy-component-adapter")
-        .arg("--target=wasm32-unknown-unknown")
+        .arg(format!("--package={}", workspace.package))
+        .arg(format!("--target={}", workspace.target))
         .arg(format!("--profile={}", variant.profile))
         .args(variant.features)
         .env("CARGO_TARGET_DIR", &target_dir)
-        // The adapter is a separate workspace with its own lockfile and its
+        // Each of these is a separate workspace with its own lockfile and its
         // own notion of how it must be compiled; don't let the outer build's
         // flags or target selection leak into it.
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_BUILD_RUSTFLAGS")
         .env_remove("CARGO_BUILD_TARGET")
-        // `cargo clippy` asks for its driver through these. The adapter is a
+        // `cargo clippy` asks for its driver through these. The wasm is a
         // build input here, not something the outer lint run is checking, so
         // linting it — against the outer command's lint levels, no less —
         // would only turn unrelated lints into build failures.
@@ -178,16 +237,16 @@ fn build_variant(adapter_dir: &Path, variant: &Variant) -> Result<PathBuf, Box<d
     if !status.success() {
         return Err(format!(
             "building {} failed ({status}). If the failure mentions a missing target, \
-             install it with `rustup target add wasm32-unknown-unknown`.",
-            variant.output
+             install it with `rustup target add {}`.",
+            variant.output, workspace.target
         )
         .into());
     }
 
     let built = target_dir
-        .join("wasm32-unknown-unknown")
+        .join(workspace.target)
         .join(variant.profile)
-        .join("viceroy_component_adapter.wasm");
+        .join(workspace.artifact);
 
     rerun_if_sources_changed(&built)?;
 
@@ -211,7 +270,7 @@ fn install(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 /// Emit `rerun-if-changed` for every file rustc recorded as an input of the
-/// adapter. That covers the adapter's own sources, its path dependencies, and
+/// wasm. That covers its own sources, its path dependencies, and
 /// the WIT files it generates bindings from.
 ///
 /// See <https://doc.rust-lang.org/cargo/reference/build-cache.html#dep-info-files>.
