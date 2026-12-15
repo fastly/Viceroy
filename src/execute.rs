@@ -13,6 +13,7 @@ use {
             Backends, DeviceDetection, Dictionaries, ExperimentalModule, FakeValidFastlyKeys,
             Geolocation, UnknownImportBehavior,
         },
+        debugger::Gdbstub,
         downstream::{DownstreamMetadata, DownstreamRequest, DownstreamResponse, prepare_request},
         error::{ExecutionError, NonHttpResponse},
         guest_profile::WasmOffsets,
@@ -51,7 +52,7 @@ use {
     tokio::sync::oneshot::{self, Sender},
     tracing::{Instrument, Level, error, event, info, info_span},
     wasmtime::{
-        Engine, GuestProfiler, InstancePre, Linker, Module, ProfilingStrategy,
+        Engine, GuestProfiler, InstancePre, Linker, Module, ProfilingStrategy, Store,
         component::{self, Component},
     },
     wasmtime_wasi::I32Exit,
@@ -210,6 +211,8 @@ pub struct ExecuteCtx {
     epoch_increment_stop: Arc<AtomicBool>,
     /// Configuration for guest profiling if enabled
     guest_profile_config: Option<Arc<GuestProfileConfig>>,
+    /// The gdbstub debugger to run guests under, if enabled.
+    gdbstub: Option<Gdbstub>,
     /// The settings supplied through [`ExecuteCtxBuilder`].
     settings: Settings,
 }
@@ -786,69 +789,84 @@ impl ExecuteCtx {
                 let req = sandbox.downstream_request();
                 let body = sandbox.downstream_request_body();
 
-                let mut store = ComponentCtx::create_store(&self, sandbox, profiler, |ctx| {
+                let store = ComponentCtx::create_store(&self, sandbox, profiler, |ctx| {
                     ctx.arg("compute-app");
                 })
                 .map_err(ExecutionError::Context)?;
 
-                let compute = instance_pre
-                    .instantiate_async(&mut store)
-                    .await
-                    .map_err(ExecutionError::Instantiation)?;
+                let instance_pre = instance_pre.clone();
+                self.run_in_store(
+                    store,
+                    |store| store.debug_register_component(component),
+                    move |store| {
+                        Box::pin(async move {
+                            let compute = instance_pre
+                                .instantiate_async(&mut *store)
+                                .await
+                                .map_err(ExecutionError::Instantiation)?;
 
-                let result = compute
-                    .fastly_compute_http_incoming()
-                    .call_handle(&mut store, req.into(), body.into())
-                    .await;
+                            let result = compute
+                                .fastly_compute_http_incoming()
+                                .call_handle(&mut *store, req.into(), body.into())
+                                .await;
 
-                let outcome = match result {
-                    Ok(Ok(())) => Ok(()),
+                            let outcome = match result {
+                                Ok(Ok(())) => Ok(()),
 
-                    Ok(Err(())) => {
-                        event!(Level::ERROR, "WebAssembly exited with an error");
-                        Err(ExecutionError::WasmTrap(wasmtime::format_err!("failed")))
-                    }
+                                Ok(Err(())) => {
+                                    event!(Level::ERROR, "WebAssembly exited with an error");
+                                    Err(ExecutionError::WasmTrap(wasmtime::format_err!("failed")))
+                                }
 
-                    Err(e) => {
-                        if let Some(exit) = e.downcast_ref::<I32Exit>() {
-                            if exit.0 == 0 {
-                                Ok(())
-                            } else {
-                                event!(Level::ERROR, "WebAssembly exited with error: {:?}", e);
-                                Err(ExecutionError::WasmTrap(e))
-                            }
-                        } else {
-                            event!(Level::ERROR, "WebAssembly trapped: {:?}", e);
-                            Err(ExecutionError::WasmTrap(e))
-                        }
-                    }
-                };
+                                Err(e) => {
+                                    if let Some(exit) = e.downcast_ref::<I32Exit>() {
+                                        if exit.0 == 0 {
+                                            Ok(())
+                                        } else {
+                                            event!(
+                                                Level::ERROR,
+                                                "WebAssembly exited with error: {:?}",
+                                                e
+                                            );
+                                            Err(ExecutionError::WasmTrap(e))
+                                        }
+                                    } else {
+                                        event!(Level::ERROR, "WebAssembly trapped: {:?}", e);
+                                        Err(ExecutionError::WasmTrap(e))
+                                    }
+                                }
+                            };
 
-                // If we collected a profile, write it to the file
-                write_profile_component(&mut store, guest_profile_path.as_ref());
+                            // If we collected a profile, write it to the file
+                            write_profile_component(store, guest_profile_path.as_ref());
 
-                // Ensure the downstream response channel is closed, whether or not a response was
-                // sent during execution.
-                let resp = outcome
-                    .as_ref()
-                    .err()
-                    .map(exec_err_to_response)
-                    .unwrap_or_default();
-                store
-                    .data_mut()
-                    .sandbox
-                    .close_downstream_response_sender(resp);
+                            // Ensure the downstream response channel is closed, whether or not a response was
+                            // sent during execution.
+                            let resp = outcome
+                                .as_ref()
+                                .err()
+                                .map(exec_err_to_response)
+                                .unwrap_or_default();
+                            store
+                                .data_mut()
+                                .sandbox
+                                .close_downstream_response_sender(resp);
 
-                let request_duration = Instant::now().duration_since(start_timestamp);
+                            let request_duration = Instant::now().duration_since(start_timestamp);
 
-                info!(
-                    "guest completed using {} of WebAssembly heap",
-                    ByteFormatter(store.data().limiter().memory_allocated),
-                );
+                            info!(
+                                "guest completed using {} of WebAssembly heap",
+                                ByteFormatter(store.data().limiter().memory_allocated),
+                            );
 
-                info!("guest completed in {:.0?}", request_duration);
+                            info!("guest completed in {:.0?}", request_duration);
 
-                outcome
+                            outcome
+                        })
+                    },
+                )
+                .await
+                .map_err(ExecutionError::Context)?
             }
 
             Instance::Module(module, instance_pre) => {
@@ -871,62 +889,78 @@ impl ExecuteCtx {
                 // due to wasmtime limitations, in particular the fact that `Instance` is not `Send`.
                 // However, the fact that the module itself is created within `ExecuteCtx::new`
                 // means that the heavy lifting happens only once.
-                let mut store = create_store(&self, sandbox, profiler, |ctx| {
+                let store = create_store(&self, sandbox, profiler, |ctx| {
                     ctx.arg("compute-app");
                 })
                 .map_err(ExecutionError::Context)?;
 
-                let instance = instance_pre
-                    .instantiate_async(&mut store)
-                    .await
-                    .map_err(ExecutionError::Instantiation)?;
+                let instance_pre = instance_pre.clone();
+                let ctx = self.clone();
+                self.run_in_store(
+                    store,
+                    |store| store.debug_register_module(module),
+                    move |store| {
+                        Box::pin(async move {
+                            let instance = instance_pre
+                                .instantiate_async(&mut *store)
+                                .await
+                                .map_err(ExecutionError::Instantiation)?;
 
-                // Pull out the `_start` function, which by convention with WASI is the main entry point for
-                // an application.
-                let main_func = instance
-                    .get_typed_func::<(), ()>(&mut store, "_start")
-                    .map_err(ExecutionError::Typechecking)?;
+                            // Pull out the `_start` function, which by convention with WASI is the main entry point for
+                            // an application.
+                            let main_func = instance
+                                .get_typed_func::<(), ()>(&mut *store, "_start")
+                                .map_err(ExecutionError::Typechecking)?;
 
-                // Invoke the entrypoint function, which may or may not send a downstream response.
-                let outcome = match main_func.call_async(&mut store, ()).await {
-                    Ok(_) => Ok(()),
-                    Err(e) => {
-                        if let Some(exit) = e.downcast_ref::<I32Exit>() {
-                            if exit.0 == 0 {
-                                Ok(())
-                            } else {
-                                event!(Level::ERROR, "WebAssembly exited with error: {:?}", e);
-                                Err(ExecutionError::WasmTrap(e))
-                            }
-                        } else {
-                            event!(Level::ERROR, "WebAssembly trapped: {:?}", e);
-                            Err(ExecutionError::WasmTrap(e))
-                        }
-                    }
-                };
+                            // Invoke the entrypoint function, which may or may not send a downstream response.
+                            let outcome = match main_func.call_async(&mut *store, ()).await {
+                                Ok(_) => Ok(()),
+                                Err(e) => {
+                                    if let Some(exit) = e.downcast_ref::<I32Exit>() {
+                                        if exit.0 == 0 {
+                                            Ok(())
+                                        } else {
+                                            event!(
+                                                Level::ERROR,
+                                                "WebAssembly exited with error: {:?}",
+                                                e
+                                            );
+                                            Err(ExecutionError::WasmTrap(e))
+                                        }
+                                    } else {
+                                        event!(Level::ERROR, "WebAssembly trapped: {:?}", e);
+                                        Err(ExecutionError::WasmTrap(e))
+                                    }
+                                }
+                            };
 
-                // If we collected a profile, write it to the file
-                write_profile(&mut store, guest_profile_path.as_ref(), self.wasm_offsets());
+                            // If we collected a profile, write it to the file
+                            write_profile(store, guest_profile_path.as_ref(), ctx.wasm_offsets());
 
-                // Ensure the downstream response channel is closed, whether or not a response was
-                // sent during execution.
-                let resp = outcome
-                    .as_ref()
-                    .err()
-                    .map(exec_err_to_response)
-                    .unwrap_or_default();
-                store.data_mut().close_downstream_response_sender(resp);
+                            // Ensure the downstream response channel is closed, whether or not a response was
+                            // sent during execution.
+                            let resp = outcome
+                                .as_ref()
+                                .err()
+                                .map(exec_err_to_response)
+                                .unwrap_or_default();
+                            store.data_mut().close_downstream_response_sender(resp);
 
-                let request_duration = Instant::now().duration_since(start_timestamp);
+                            let request_duration = Instant::now().duration_since(start_timestamp);
 
-                info!(
-                    "request completed using {} of WebAssembly heap",
-                    ByteFormatter(store.data().limiter().memory_allocated)
-                );
+                            info!(
+                                "request completed using {} of WebAssembly heap",
+                                ByteFormatter(store.data().limiter().memory_allocated)
+                            );
 
-                info!("request completed in {:.0?}", request_duration);
+                            info!("request completed in {:.0?}", request_duration);
 
-                outcome
+                            outcome
+                        })
+                    },
+                )
+                .await
+                .map_err(ExecutionError::Context)?
             }
         }
     }
@@ -954,7 +988,7 @@ impl ExecuteCtx {
             panic!("components not currently supported with `run`");
         }
 
-        let (module, instance_pre) = self.instance_pre.unwrap_module();
+        let (module, _) = self.instance_pre.unwrap_module();
 
         let profiler = self
             .guest_profile_config
@@ -970,7 +1004,7 @@ impl ExecuteCtx {
             .transpose()
             .map_err(ExecutionError::Context)?;
 
-        let mut store = create_store(&self, sandbox, profiler, |builder| {
+        let store = create_store(&self, sandbox, profiler, |builder| {
             builder.arg(program_name);
             for arg in args {
                 builder.arg(arg);
@@ -978,33 +1012,51 @@ impl ExecuteCtx {
         })
         .map_err(ExecutionError::Context)?;
 
-        let instance = instance_pre
-            .instantiate_async(&mut store)
+        let ctx = self.clone();
+        let result = self
+            .run_in_store(
+                store,
+                |store| store.debug_register_module(module),
+                move |store| {
+                    Box::pin(async move {
+                        let (_, instance_pre) = ctx.instance_pre.unwrap_module();
+                        let instance = instance_pre
+                            .instantiate_async(&mut *store)
+                            .await
+                            .map_err(ExecutionError::Instantiation)?;
+
+                        // Pull out the `_start` function, which by convention with WASI is the
+                        // main entry point for an application.
+                        let main_func = instance
+                            .get_typed_func::<(), ()>(&mut *store, "_start")
+                            .map_err(ExecutionError::Typechecking)?;
+
+                        // Invoke the entrypoint function and collect its exit code
+                        let result = CpuTimeTracking::new(
+                            active_cpu_time_us,
+                            main_func.call_async(&mut *store, ()),
+                        )
+                        .await;
+
+                        // If we collected a profile, write it to the file
+                        write_profile(
+                            store,
+                            ctx.guest_profile_config.as_deref().map(|cfg| &cfg.path),
+                            ctx.wasm_offsets(),
+                        );
+
+                        // Ensure the downstream response channel is closed, whether or not a
+                        // response was sent during execution.
+                        store
+                            .data_mut()
+                            .close_downstream_response_sender(Response::default());
+
+                        Ok::<_, ExecutionError>(result)
+                    })
+                },
+            )
             .await
-            .map_err(ExecutionError::Instantiation)?;
-
-        // Pull out the `_start` function, which by convention with WASI is the main entry point for
-        // an application.
-        let main_func = instance
-            .get_typed_func::<(), ()>(&mut store, "_start")
-            .map_err(ExecutionError::Typechecking)?;
-
-        // Invoke the entrypoint function and collect its exit code
-        let result =
-            CpuTimeTracking::new(active_cpu_time_us, main_func.call_async(&mut store, ())).await;
-
-        // If we collected a profile, write it to the file
-        write_profile(
-            &mut store,
-            self.guest_profile_config.as_deref().map(|cfg| &cfg.path),
-            self.wasm_offsets(),
-        );
-
-        // Ensure the downstream response channel is closed, whether or not a response was
-        // sent during execution.
-        store
-            .data_mut()
-            .close_downstream_response_sender(Response::default());
+            .map_err(ExecutionError::Context)??;
 
         // We don't do anything with any response on the receiver, but
         // it's important to keep it alive until after the program has
@@ -1012,6 +1064,32 @@ impl ExecuteCtx {
         drop(receiver);
 
         Ok(result?)
+    }
+
+    /// Run `body` on `store`: directly, or under the gdbstub debugger if one is enabled.
+    ///
+    /// When debugging, `register` is called first, so that the guest's code is visible to the
+    /// debugger before it starts running. The outer error is for failures of the debugger itself.
+    async fn run_in_store<T, R, F>(
+        &self,
+        mut store: Store<T>,
+        register: impl FnOnce(&mut Store<T>) -> wasmtime::Result<()>,
+        body: F,
+    ) -> wasmtime::Result<R>
+    where
+        T: Send + 'static,
+        R: Send + 'static,
+        F: for<'a> FnOnce(&'a mut Store<T>) -> Pin<Box<dyn Future<Output = R> + Send + 'a>>
+            + Send
+            + 'static,
+    {
+        match &self.gdbstub {
+            None => Ok(body(&mut store).await),
+            Some(gdbstub) => {
+                register(&mut store)?;
+                gdbstub.run(store, body).await
+            }
+        }
     }
 
     pub fn cache(&self) -> &Arc<Cache> {
@@ -1092,6 +1170,8 @@ pub struct ExecuteCtxBuilder {
     debug_info: bool,
     /// How to symbolize wasm backtrace frames.
     backtrace_details: BacktraceDetails,
+    /// The address to serve the gdbstub debugger on, if the guest should run under one.
+    gdbstub: Option<SocketAddr>,
     /// An optional cache to use for compiled wasm modules.
     compilation_cache: Option<wasmtime::Cache>,
     /// The settings to hand to the finished context.
@@ -1109,6 +1189,7 @@ impl ExecuteCtxBuilder {
             wasm_features: Default::default(),
             debug_info: Default::default(),
             backtrace_details: Default::default(),
+            gdbstub: None,
             compilation_cache: None,
             settings: Default::default(),
         }
@@ -1126,11 +1207,24 @@ impl ExecuteCtxBuilder {
             wasm_features,
             debug_info,
             backtrace_details,
+            gdbstub,
             compilation_cache,
             settings,
         } = self;
 
         let mut guest_profile_config = profiling.guest_config();
+
+        // Guest profiling samples the guest from the epoch interruption callback, which the
+        // debugger needs to itself to interrupt a running guest.
+        if gdbstub.is_some() && guest_profile_config.is_some() {
+            return Err(
+                anyhow::anyhow!("guest profiling cannot be combined with --gdbstub").into(),
+            );
+        }
+        let gdbstub = gdbstub
+            .map(Gdbstub::new)
+            .transpose()
+            .map_err(anyhow::Error::from)?;
 
         let input = fs::read(&module_path)?;
 
@@ -1160,6 +1254,7 @@ impl ExecuteCtxBuilder {
             wasm_features,
             profiling.native_strategy(),
             debug_info,
+            gdbstub.is_some(),
             backtrace_details,
             compilation_cache,
         );
@@ -1249,6 +1344,7 @@ impl ExecuteCtxBuilder {
             epoch_increment_thread,
             epoch_increment_stop,
             guest_profile_config: guest_profile_config.map(Arc::new),
+            gdbstub,
             settings,
         }))
     }
@@ -1296,6 +1392,16 @@ impl ExecuteCtxBuilder {
     /// guest to have been built with debug info of its own.
     pub fn set_debug_info(&mut self, debug_info: bool) {
         self.debug_info = debug_info;
+    }
+
+    /// Run the guest under a gdbstub debugger listening on `addr`, so that it can be debugged at
+    /// the Wasm level with LLDB (`process connect --plugin wasm connect://ADDR`).
+    ///
+    /// Each guest execution starts paused, waiting for a debugger to connect and resume it.
+    /// Executions are run one at a time. This instruments the compiled guest, making it slower,
+    /// and cannot be combined with guest profiling.
+    pub fn set_gdbstub(&mut self, addr: Option<SocketAddr>) {
+        self.gdbstub = addr;
     }
 
     /// Set how wasm backtrace frames are symbolized.
@@ -1523,6 +1629,7 @@ fn configure_wasmtime(
     wasm_features: WasmFeatures,
     profiling_strategy: ProfilingStrategy,
     debug_info: bool,
+    guest_debug: bool,
     backtrace_details: BacktraceDetails,
     compilation_cache: Option<wasmtime::Cache>,
 ) -> wasmtime::Config {
@@ -1532,6 +1639,8 @@ fn configure_wasmtime(
     // Off by default: translating the guest's DWARF into native debug info costs compile time,
     // and is only useful when the guest was built with debug info to begin with.
     config.debug_info(debug_info);
+    // Instrument the guest so that the gdbstub debugger can examine and step through it.
+    config.guest_debug(guest_debug);
     config.wasm_backtrace_details(backtrace_details.into());
     config.epoch_interruption(true);
     config.profiler(profiling_strategy);

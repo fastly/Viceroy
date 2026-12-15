@@ -129,6 +129,39 @@ so that native code from prior runs can be reused.
 runner = "viceroy run -C fastly.toml --compilation-cache-dir target/viceroy-compilation-cache -- "
 ```
 
+## Debugging guests with LLDB
+
+Viceroy can serve the GDB remote protocol so that a guest can be debugged at the
+Wasm level with LLDB, with breakpoints, single-stepping, and source-level
+variables, the same way as [`wasmtime run -g`][guest-debugging]:
+
+1. Build the guest with debug info (for example, a debug `cargo build`, or
+   TinyGo's default build).
+2. Run it under the gdbstub:
+
+   ```
+   viceroy serve --gdbstub 1234 bin/main.wasm
+   ```
+
+   Each guest execution starts paused, waiting for a debugger. For `serve`,
+   that means each request: send one, and the debugger starts listening for
+   it. Requests are handled one at a time. `viceroy run --gdbstub 1234` works
+   the same way for a single run.
+3. Connect with a Wasm-enabled LLDB, such as the one in [wasi-sdk]:
+
+   ```
+   lldb
+   (lldb) process connect --plugin wasm connect://127.0.0.1:1234
+   (lldb) b main.go:14
+   (lldb) continue
+   ```
+
+Debugging instruments the compiled guest, so it runs slower, and it cannot be
+combined with guest profiling.
+
+[guest-debugging]: https://docs.wasmtime.dev/examples-debugging-guest.html
+[wasi-sdk]: https://github.com/WebAssembly/wasi-sdk/
+
 ## Documentation
 
 Since the Fastly CLI uses Viceroy under the hood, the two share documentation for

@@ -74,6 +74,7 @@ clean:  ## Clean up Cargo outputs and cache.
 	$(VICEROY_CARGO) clean
 	cd cli/tests/trap-test/ && $(VICEROY_CARGO) clean
 	cd wasm_abi/adapter && $(VICEROY_CARGO) clean
+	cd wasm_abi/gdbstub && $(VICEROY_CARGO) clean
 
 .PHONY: doc-check
 doc-check:  ## Check documentation with warnings treated as errors.
@@ -94,6 +95,7 @@ generate-lockfile: ## Run `cargo generate-lockfile` for all of the crates in the
 	$(VICEROY_CARGO) generate-lockfile --manifest-path=test-fixtures/Cargo.toml
 	$(VICEROY_CARGO) generate-lockfile --manifest-path=cli/tests/trap-test/Cargo.toml
 	$(VICEROY_CARGO) generate-lockfile --manifest-path=wasm_abi/adapter/Cargo.toml
+	$(VICEROY_CARGO) generate-lockfile --manifest-path=wasm_abi/gdbstub/Cargo.toml
 
 # Cargo package needs the binaries to be present in locations matched by
 # `include` list in Cargo.toml. A build script can't alter the list or tarball
@@ -107,7 +109,7 @@ generate-lockfile: ## Run `cargo generate-lockfile` for all of the crates in the
 # and commands to a shared file that both the build script and the publish action could
 # read.
 .PHONY: package-adapter
-package-adapter:  ## Build the adapter binaries used by `cargo package`.
+package-adapter:  ## Build the adapter and gdbstub binaries used by `cargo package`.
 	VICEROY_STAGE_ADAPTER=1 $(VICEROY_CARGO) check --package=viceroy-lib
 
 .PHONY: help

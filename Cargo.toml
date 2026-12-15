@@ -69,6 +69,7 @@ wasm-encoder = { workspace = true }
 wasm-metadata = { workspace = true }
 wit-component = { workspace = true }
 wasmtime = { workspace = true }
+wasmtime-internal-debugger = { workspace = true }
 wasmtime-wasi = { workspace = true }
 wasmtime-wasi-io = { workspace = true }
 wasmtime-wasi-nn = { workspace = true }
@@ -163,7 +164,10 @@ url = "2.3.1"
 bytes = "1.12.1"
 
 # Wasmtime dependencies
-wasmtime = { version =  "46.0.3", features = ["anyhow", "call-hook"] }
+wasmtime = { version =  "46.0.3", features = ["anyhow", "call-hook", "debug"] }
+# Wasmtime's guest-debugger host, which drives a guest under the gdbstub component for
+# `--gdbstub`. It is an internal Wasmtime crate, so it must be pinned to Wasmtime's exact version.
+wasmtime-internal-debugger = "=46.0.3"
 wasmtime-wasi = "46.0.3"
 wasmtime-wasi-io = "46.0.3"
 wasmtime-wasi-nn = "46.0.3"
