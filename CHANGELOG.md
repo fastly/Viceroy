@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Component hostcalls trap instead of panicking on unexpected host errors, such as a full
+  resource table or a handle the host can't find.
+
 - Extract shared component layer for eventual code-sharing between
   p2 and p3 ABI surfaces.
   ([#789](https://github.com/fastly/Viceroy/pull/789))

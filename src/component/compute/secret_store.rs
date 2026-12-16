@@ -1,8 +1,6 @@
+use crate::component::trappable::{TrappableError, TrappableOpenError};
 use {
-    crate::component::{
-        bindings::fastly::compute::{secret_store, types},
-        secret_store as shared,
-    },
+    crate::component::{bindings::fastly::compute::secret_store, secret_store as shared},
     crate::{linking::ComponentCtx, secret_store::SecretLookup},
     wasmtime::component::Resource,
 };
@@ -10,7 +8,7 @@ use {
 impl secret_store::Host for ComponentCtx {}
 
 impl secret_store::HostStore for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<String>, types::OpenError> {
+    fn open(&mut self, name: String) -> Result<Resource<String>, TrappableOpenError> {
         shared::open(self, name)
     }
 
@@ -18,7 +16,7 @@ impl secret_store::HostStore for ComponentCtx {
         &mut self,
         store: Resource<secret_store::Store>,
         key: String,
-    ) -> wasmtime::Result<Result<Option<Resource<SecretLookup>>, types::Error>> {
+    ) -> Result<Option<Resource<SecretLookup>>, TrappableError> {
         shared::get(self, store, key)
     }
 
@@ -32,14 +30,11 @@ impl secret_store::HostSecret for ComponentCtx {
         &mut self,
         secret: Resource<secret_store::Secret>,
         max_len: u64,
-    ) -> Result<Vec<u8>, types::Error> {
+    ) -> Result<Vec<u8>, TrappableError> {
         shared::plaintext(self, secret, max_len).await
     }
 
-    fn from_bytes(
-        &mut self,
-        plaintext: Vec<u8>,
-    ) -> wasmtime::Result<Result<Resource<SecretLookup>, types::Error>> {
+    fn from_bytes(&mut self, plaintext: Vec<u8>) -> Result<Resource<SecretLookup>, TrappableError> {
         shared::from_bytes(self, plaintext)
     }
 

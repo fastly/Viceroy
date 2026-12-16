@@ -1,5 +1,6 @@
 //! The `fastly:compute/dictionary` hostcalls, written once over [`ComputeStore`].
 
+use crate::component::trappable::{TrappableError, TrappableOpenError};
 use {
     crate::component::{
         bindings::fastly::compute::types,
@@ -14,12 +15,12 @@ use {
 pub(crate) fn open(
     s: &mut impl ComputeStore,
     name: String,
-) -> Result<Resource<LoadedDictionary>, types::OpenError> {
+) -> Result<Resource<LoadedDictionary>, TrappableOpenError> {
     s.with_ctx(|ctx| {
         let dict = ctx.sandbox.load_dictionary(&name)?;
         ctx.wasi_table
             .push(dict)
-            .map_err(|_| types::OpenError::LimitExceeded)
+            .map_err(|_| types::OpenError::LimitExceeded.into())
     })
 }
 
@@ -28,7 +29,7 @@ pub(crate) async fn lookup(
     dict: Resource<LoadedDictionary>,
     key: String,
     max_len: u64,
-) -> Result<Option<String>, types::Error> {
+) -> Result<Option<String>, TrappableError> {
     // A map lookup, which doesn't wait, so it runs in the store.
     s.with_ctx(|ctx| get_item(ctx.wasi_table.get(&dict)?, &key, max_len))
 }
@@ -38,13 +39,13 @@ pub(crate) fn get_item(
     dict: &LoadedDictionary,
     key: &str,
     max_len: u64,
-) -> Result<Option<String>, types::Error> {
+) -> Result<Option<String>, TrappableError> {
     let Some(item) = dict.contents.get(key) else {
         return Ok(None);
     };
 
     if item.len() > usize::try_from(max_len).unwrap() {
-        return Err(types::Error::BufferLen(u64::try_from(item.len()).unwrap()));
+        return Err(types::Error::BufferLen(u64::try_from(item.len()).unwrap()).into());
     }
 
     Ok(Some(item.clone()))

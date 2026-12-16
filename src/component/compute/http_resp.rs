@@ -1,3 +1,4 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::{
         component::{
@@ -26,7 +27,7 @@ impl http_resp::Host for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
         b: Resource<http_body::Body>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let resp = {
             // Take the response parts and body from the sandbox, and use them to build a response.
             // Return an `FastlyStatus::Badf` error code if either of the given handles are invalid.
@@ -42,7 +43,7 @@ impl http_resp::Host for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
         b: Resource<http_body::Body>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let resp = {
             // Take the response parts and body from the sandbox, and use them to build a response.
             // Return an `FastlyStatus::Badf` error code if either of the given handles are invalid.
@@ -57,7 +58,7 @@ impl http_resp::Host for ComponentCtx {
     async fn send_downstream_pending(
         &mut self,
         h: Resource<http_req::PendingResponse>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let session = self.sandbox_mut();
         let pending = session.take_pending_request(h.into())?;
         session.send_pending_response(pending).await?;
@@ -70,7 +71,7 @@ impl http_resp::Host for ComponentCtx {
         name: String,
         value: Vec<u8>,
         target: http_resp::PendingResponseKind,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let session = self.sandbox_mut();
         let pending = session.pending_request_mut(h.into())?;
 
@@ -101,7 +102,7 @@ impl http_resp::Host for ComponentCtx {
         name: String,
         value: Vec<u8>,
         target: http_resp::PendingResponseKind,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let session = self.sandbox_mut();
         let pending = session.pending_request_mut(h.into())?;
 
@@ -131,7 +132,7 @@ impl http_resp::Host for ComponentCtx {
         h: Resource<http_req::PendingResponse>,
         name: String,
         target: http_resp::PendingResponseKind,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let session = self.sandbox_mut();
         let pending = session.pending_request_mut(h.into())?;
 
@@ -153,7 +154,7 @@ impl http_resp::Host for ComponentCtx {
         Ok(())
     }
 
-    fn close(&mut self, h: Resource<http_resp::Response>) -> Result<(), types::Error> {
+    fn close(&mut self, h: Resource<http_resp::Response>) -> Result<(), TrappableError> {
         // We don't do anything with the parts, but we do pass the error up if
         // the handle given doesn't exist
         self.sandbox_mut().take_response_parts(h.into())?;
@@ -162,7 +163,7 @@ impl http_resp::Host for ComponentCtx {
 }
 
 impl http_resp::HostResponse for ComponentCtx {
-    fn new(&mut self) -> Result<Resource<http_resp::Response>, types::Error> {
+    fn new(&mut self) -> Result<Resource<http_resp::Response>, TrappableError> {
         let (parts, _) = Response::new(()).into_parts();
         Ok(self.sandbox_mut().insert_response_parts(parts).into())
     }
@@ -170,7 +171,7 @@ impl http_resp::HostResponse for ComponentCtx {
     fn get_status(
         &mut self,
         h: Resource<http_resp::Response>,
-    ) -> Result<http_types::HttpStatus, types::Error> {
+    ) -> Result<http_types::HttpStatus, TrappableError> {
         let parts = self.sandbox().response_parts(h.into())?;
         Ok(parts.status.as_u16())
     }
@@ -179,7 +180,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
         status: http_types::HttpStatus,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let resp = self.sandbox_mut().response_parts_mut(h.into())?;
         let status = hyper::StatusCode::from_u16(status)?;
         resp.status = status;
@@ -190,7 +191,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
         max_len: u64,
-    ) -> Result<Vec<u8>, types::Error> {
+    ) -> Result<Vec<u8>, TrappableError> {
         shared::get_reason_phrase(self, h, max_len)
     }
 
@@ -199,9 +200,9 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         name: String,
         value: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
-            Err(types::Error::InvalidArgument)?;
+            return Err(types::Error::InvalidArgument.into());
         }
 
         let headers = &mut self.sandbox_mut().response_parts_mut(h.into())?.headers;
@@ -216,7 +217,7 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         max_len: u64,
         cursor: u32,
-    ) -> Result<(String, Option<u32>), types::Error> {
+    ) -> Result<(String, Option<u32>), TrappableError> {
         let headers = &self.sandbox_mut().response_parts(h.into())?.headers;
 
         let (buf, next) = get_names(headers.keys(), max_len, cursor)?;
@@ -229,7 +230,7 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         name: String,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -242,7 +243,7 @@ impl http_resp::HostResponse for ComponentCtx {
         };
 
         if value.len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(u64::try_from(value.len()).unwrap()));
+            return Err(types::Error::BufferLen(u64::try_from(value.len()).unwrap()).into());
         }
 
         Ok(Some(value.as_bytes().to_owned()))
@@ -257,30 +258,22 @@ impl http_resp::HostResponse for ComponentCtx {
         name: String,
         max_len: u64,
         cursor: u32,
-    ) -> wasmtime::Result<Result<(Vec<u8>, Option<u32>), types::Error>> {
+    ) -> Result<(Vec<u8>, Option<u32>), TrappableError> {
         cfg_if! {
             if #[cfg(feature = "test-fatalerror-config")] {
                 // Avoid warnings:
                 let _ = (h, name, max_len, cursor);
-                Err(Error::FatalError("A fatal error occurred in the test-only implementation of header_values_get".to_string()).into())
+                Err(crate::component::trappable::Trappable::Trap(Error::FatalError("A fatal error occurred in the test-only implementation of header_values_get".to_string()).into()))
             } else {
                 if name.len() > MAX_HEADER_NAME_LEN {
-                    return Ok(Err(Error::InvalidArgument.into()));
+                    return Err(Error::InvalidArgument.into());
                 }
 
-                let headers = &self.sandbox().response_parts(h.into()).unwrap().headers;
+                let headers = &self.sandbox().response_parts(h.into())?.headers;
 
-                let (buf, next) = match get_values(
-                    headers,
-                    &name,
-                    max_len,
-                    cursor,
-                ) {
-                    Ok(tuple) => tuple,
-                    Err(err) => return Ok(Err(err)),
-                };
+                let (buf, next) = get_values(headers, &name, max_len, cursor)?;
 
-                Ok(Ok((buf, next)))
+                Ok((buf, next))
             }
         }
     }
@@ -290,7 +283,7 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         name: String,
         values: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -324,7 +317,7 @@ impl http_resp::HostResponse for ComponentCtx {
         h: Resource<http_resp::Response>,
         name: String,
         value: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -341,7 +334,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
         name: String,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -356,7 +349,7 @@ impl http_resp::HostResponse for ComponentCtx {
     fn get_version(
         &mut self,
         h: Resource<http_resp::Response>,
-    ) -> Result<http_types::HttpVersion, types::Error> {
+    ) -> Result<http_types::HttpVersion, TrappableError> {
         shared::get_version(self, h)
     }
 
@@ -364,7 +357,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
         version: http_types::HttpVersion,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_version(self, h, version)
     }
 
@@ -372,7 +365,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         h: Resource<http_resp::Response>,
         mode: http_types::FramingHeadersMode,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_framing_headers_mode(self, h, mode)
     }
 
@@ -380,7 +373,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         resp: Resource<http_resp::Response>,
         mode: http_resp::KeepaliveMode,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_http_keepalive_mode(self, resp, mode)
     }
 
@@ -388,7 +381,7 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         resp: Resource<http_resp::Response>,
         cwnd: u32,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_transport_cwnd_hint(self, resp, cwnd)
     }
 
@@ -396,19 +389,22 @@ impl http_resp::HostResponse for ComponentCtx {
         &mut self,
         resp: Resource<http_resp::Response>,
         algorithm: String,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_transport_cc_algo_hint(self, resp, algorithm)
     }
 
     fn get_remote_ip_addr(
         &mut self,
         resp_handle: Resource<http_resp::Response>,
-    ) -> Option<types::IpAddress> {
-        shared::get_remote_ip_addr(self, resp_handle).unwrap()
+    ) -> wasmtime::Result<Option<types::IpAddress>> {
+        shared::get_remote_ip_addr(self, resp_handle)
     }
 
-    fn get_remote_port(&mut self, resp_handle: Resource<http_resp::Response>) -> Option<u16> {
-        shared::get_remote_port(self, resp_handle).unwrap()
+    fn get_remote_port(
+        &mut self,
+        resp_handle: Resource<http_resp::Response>,
+    ) -> wasmtime::Result<Option<u16>> {
+        shared::get_remote_port(self, resp_handle)
     }
 
     fn drop(&mut self, _response: Resource<http_resp::Response>) -> wasmtime::Result<()> {

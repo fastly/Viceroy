@@ -1,6 +1,7 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
-        bindings::fastly::compute::{http_body, http_req, http_resp, image_optimizer, types},
+        bindings::fastly::compute::{http_body, http_req, http_resp, image_optimizer},
         image_optimizer as shared,
     },
     crate::linking::ComponentCtx,
@@ -14,7 +15,7 @@ impl image_optimizer::Host for ComponentCtx {
         _origin_image_request_body: Option<Resource<http_body::Body>>,
         origin_image_request_backend: Resource<String>,
         io_transform_config: image_optimizer::ImageOptimizerTransformOptions,
-    ) -> Result<http_resp::ResponseWithBody, types::Error> {
+    ) -> Result<http_resp::ResponseWithBody, TrappableError> {
         shared::send_to_image_optimizer(
             self,
             origin_image_request,
@@ -29,7 +30,7 @@ impl image_optimizer::Host for ComponentCtx {
         _origin_image_request_body: Option<Resource<http_body::Body>>,
         origin_image_request_backend: Resource<String>,
         io_transform_config: image_optimizer::ImageOptimizerTransformOptions,
-    ) -> Result<http_resp::ResponseWithBody, types::Error> {
+    ) -> Result<http_resp::ResponseWithBody, TrappableError> {
         shared::send_to_image_optimizer(
             self,
             origin_image_request,

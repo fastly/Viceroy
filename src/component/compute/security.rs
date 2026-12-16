@@ -1,6 +1,7 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
-        bindings::fastly::compute::{http_body, http_req, security, types},
+        bindings::fastly::compute::{http_body, http_req, security},
         security as shared,
     },
     crate::linking::ComponentCtx,
@@ -14,7 +15,7 @@ impl security::Host for ComponentCtx {
         ds_body: Resource<http_body::Body>,
         info: security::InspectOptions,
         buf_max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         shared::inspect(self, ds_req, ds_body, info, buf_max_len)
     }
 }

@@ -1,10 +1,8 @@
 //! The `fastly:compute/purge` hostcalls, written once over [`AsyncComputeStore`].
 
+use crate::component::trappable::TrappableError;
 use {
-    crate::component::{
-        bindings::fastly::compute::{purge, types},
-        bridge::AsyncComputeStore,
-    },
+    crate::component::{bindings::fastly::compute::purge, bridge::AsyncComputeStore},
     crate::error::Error,
 };
 
@@ -14,7 +12,7 @@ pub(crate) async fn purge_surrogate_key(
     s: &mut impl AsyncComputeStore,
     surrogate_key: String,
     options: purge::PurgeOptions,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let soft_purge = options.soft_purge;
     let surrogate_key = surrogate_key.parse()?;
     // The cache is shared, so the purge runs without holding the store.
@@ -29,7 +27,7 @@ pub(crate) async fn purge_surrogate_key_verbose(
     _surrogate_key: String,
     _options: purge::PurgeOptions,
     _max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     Err(Error::Unsupported {
         msg: "purge.purge-surrogate-key-verbose is not supported in Viceroy",
     }

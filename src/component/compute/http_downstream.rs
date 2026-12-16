@@ -1,3 +1,4 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::component::bindings::fastly::compute::{http_body, http_downstream, http_req, types},
     crate::component::http_downstream as shared,
@@ -13,7 +14,7 @@ impl http_downstream::Host for ComponentCtx {
     async fn next_request(
         &mut self,
         options: http_downstream::NextRequestOptions,
-    ) -> Result<Resource<http_downstream::PendingRequest>, types::Error> {
+    ) -> Result<Resource<http_downstream::PendingRequest>, TrappableError> {
         let timeout = options.timeout_ms.map(Duration::from_millis);
         let handle = self
             .sandbox_mut()
@@ -28,7 +29,7 @@ impl http_downstream::Host for ComponentCtx {
     async fn await_request(
         &mut self,
         handle: Resource<http_downstream::PendingRequest>,
-    ) -> Result<Option<(Resource<http_req::Request>, Resource<http_body::Body>)>, types::Error>
+    ) -> Result<Option<(Resource<http_req::Request>, Resource<http_body::Body>)>, TrappableError>
     {
         let handle = RequestPromiseHandle::from(handle).into();
         let Some((req, body)) = self.sandbox_mut().await_downstream_req(handle).await? else {
@@ -41,21 +42,21 @@ impl http_downstream::Host for ComponentCtx {
     fn downstream_client_ip_addr(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Option<types::IpAddress> {
-        shared::downstream_client_ip_addr(self, h).unwrap()
+    ) -> wasmtime::Result<Option<types::IpAddress>> {
+        shared::downstream_client_ip_addr(self, h)
     }
 
     fn downstream_server_ip_addr(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Option<types::IpAddress> {
-        shared::downstream_server_ip_addr(self, h).unwrap()
+    ) -> wasmtime::Result<Option<types::IpAddress>> {
+        shared::downstream_server_ip_addr(self, h)
     }
 
     fn downstream_client_ddos_detected(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<bool, types::Error> {
+    ) -> Result<bool, TrappableError> {
         shared::downstream_client_ddos_detected(self, h)
     }
 
@@ -63,7 +64,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         shared::downstream_tls_cipher_openssl_name(self, h, max_len)
     }
 
@@ -71,7 +72,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         shared::downstream_tls_protocol(self, h, max_len)
     }
 
@@ -79,7 +80,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         shared::downstream_tls_client_servername(self, h, max_len)
     }
 
@@ -87,7 +88,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         shared::downstream_tls_client_hello(self, h, max_len)
     }
 
@@ -95,21 +96,21 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         shared::downstream_tls_raw_client_certificate(self, h, max_len)
     }
 
     fn downstream_tls_client_cert_verify_result(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<http_downstream::ClientCertVerifyResult>, types::Error> {
+    ) -> Result<Option<http_downstream::ClientCertVerifyResult>, TrappableError> {
         shared::downstream_tls_client_cert_verify_result(self, h)
     }
 
     fn downstream_tls_ja3_md5(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         shared::downstream_tls_ja3_md5(self, h)
     }
 
@@ -117,7 +118,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         shared::downstream_client_h2_fingerprint(self, h, max_len)
     }
 
@@ -125,7 +126,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         shared::downstream_client_request_id(self, h, max_len)
     }
 
@@ -133,7 +134,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         shared::downstream_client_oh_fingerprint(self, h, max_len)
     }
 
@@ -141,7 +142,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         shared::downstream_tls_ja4(self, h, max_len)
     }
 
@@ -149,7 +150,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         region_max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         shared::downstream_compliance_region(self, h, region_max_len)
     }
 
@@ -158,35 +159,35 @@ impl http_downstream::Host for ComponentCtx {
         h: Resource<http_req::Request>,
         max_len: u64,
         cursor: u32,
-    ) -> Result<(String, Option<u32>), types::Error> {
+    ) -> Result<(String, Option<u32>), TrappableError> {
         shared::downstream_original_header_names(self, h, max_len, cursor)
     }
 
     fn downstream_original_header_count(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<u32, types::Error> {
+    ) -> Result<u32, TrappableError> {
         shared::downstream_original_header_count(self, h)
     }
 
     async fn fastly_key_is_valid(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<bool, types::Error> {
+    ) -> Result<bool, TrappableError> {
         shared::fastly_key_is_valid(self, h).await
     }
 
     fn downstream_bot_analyzed(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<bool, types::Error> {
+    ) -> Result<bool, TrappableError> {
         shared::downstream_bot_analyzed(self, h)
     }
 
     fn downstream_bot_detected(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<bool, types::Error> {
+    ) -> Result<bool, TrappableError> {
         shared::downstream_bot_detected(self, h)
     }
 
@@ -194,7 +195,7 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         shared::downstream_bot_name(self, h, max_len)
     }
 
@@ -202,91 +203,91 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         shared::downstream_bot_category(self, h, max_len)
     }
 
     fn downstream_bot_category_kind(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<http_downstream::BotCategory>, types::Error> {
+    ) -> Result<Option<http_downstream::BotCategory>, TrappableError> {
         shared::downstream_bot_category_kind(self, h)
     }
 
     fn downstream_bot_verified(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_bot_verified(self, h)
     }
 
     fn downstream_resvpnproxy_is_anonymous(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_anonymous(self, h)
     }
 
     fn downstream_resvpnproxy_is_anonymous_vpn(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_anonymous_vpn(self, h)
     }
 
     fn downstream_resvpnproxy_is_hosting_provider(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_hosting_provider(self, h)
     }
 
     fn downstream_resvpnproxy_is_proxy_over_vpn(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_proxy_over_vpn(self, h)
     }
 
     fn downstream_resvpnproxy_is_public_proxy(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_public_proxy(self, h)
     }
 
     fn downstream_resvpnproxy_is_relay_proxy(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_relay_proxy(self, h)
     }
 
     fn downstream_resvpnproxy_is_residential_proxy(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_residential_proxy(self, h)
     }
 
     fn downstream_resvpnproxy_is_smart_dns_proxy(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_smart_dns_proxy(self, h)
     }
 
     fn downstream_resvpnproxy_is_tor_exit_node(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_tor_exit_node(self, h)
     }
 
     fn downstream_resvpnproxy_is_vpn_datacenter(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<Option<bool>, types::Error> {
+    ) -> Result<Option<bool>, TrappableError> {
         shared::downstream_resvpnproxy_is_vpn_datacenter(self, h)
     }
 
@@ -294,15 +295,15 @@ impl http_downstream::Host for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<Option<String>, types::Error> {
+    ) -> Result<Option<String>, TrappableError> {
         shared::downstream_resvpnproxy_vpn_service_name(self, h, max_len)
     }
 
-    fn downstream_visits_this_service(&mut self) -> Result<u64, types::Error> {
+    fn downstream_visits_this_service(&mut self) -> Result<u64, TrappableError> {
         shared::downstream_visits_this_service(self)
     }
 
-    fn downstream_visits_this_pop(&mut self) -> Result<u64, types::Error> {
+    fn downstream_visits_this_pop(&mut self) -> Result<u64, TrappableError> {
         shared::downstream_visits_this_pop(self)
     }
 }
@@ -317,8 +318,11 @@ impl http_downstream::HostExtraNextRequestOptions for ComponentCtx {
 }
 
 impl http_downstream::HostExtraBotCategory for ComponentCtx {
-    fn as_raw(&mut self, h: wasmtime::component::Resource<ExtraBotCategory>) -> u32 {
-        shared::extra_bot_category_as_raw(self, h).unwrap_or_default()
+    fn as_raw(
+        &mut self,
+        h: wasmtime::component::Resource<ExtraBotCategory>,
+    ) -> wasmtime::Result<u32> {
+        shared::extra_bot_category_as_raw(self, h)
     }
 
     fn drop(&mut self, h: wasmtime::component::Resource<ExtraBotCategory>) -> wasmtime::Result<()> {

@@ -2,6 +2,7 @@
 //!
 //! The trait impls (`component::compute::kv_store`) only convert arguments and call these.
 
+use crate::component::trappable::{TrappableError, TrappableKvError, TrappableOpenError};
 use {
     crate::{
         component::{
@@ -49,9 +50,9 @@ impl From<kv::InsertMode> for KvInsertMode {
 fn stores(
     s: &mut impl ComputeStore,
     store: Resource<ObjectStoreKey>,
-) -> Result<(ObjectStores, ObjectStoreKey), kv::KvError> {
+) -> Result<(ObjectStores, ObjectStoreKey), TrappableKvError> {
     s.with_ctx(|ctx| {
-        let key = ctx.wasi_table.get(&store).unwrap().clone();
+        let key = ctx.wasi_table.get(&store)?.clone();
         Ok((ctx.sandbox.kv_store().clone(), key))
     })
 }
@@ -59,7 +60,7 @@ fn stores(
 pub(crate) fn open(
     s: &mut impl ComputeStore,
     name: String,
-) -> Result<Resource<ObjectStoreKey>, types::OpenError> {
+) -> Result<Resource<ObjectStoreKey>, TrappableOpenError> {
     s.with_ctx(|ctx| {
         if !ctx
             .sandbox
@@ -67,11 +68,11 @@ pub(crate) fn open(
             .store_exists(&name)
             .map_err(Error::ObjectStoreError)?
         {
-            return Err(types::OpenError::NotFound);
+            return Err(types::OpenError::NotFound.into());
         }
         ctx.wasi_table
             .push(ObjectStoreKey::new(&name))
-            .map_err(|_| types::OpenError::LimitExceeded)
+            .map_err(|_| types::OpenError::LimitExceeded.into())
     })
 }
 
@@ -89,7 +90,7 @@ pub(crate) async fn lookup(
     s: &mut impl AsyncComputeStore,
     store: Resource<ObjectStoreKey>,
     key: String,
-) -> Result<Option<Resource<Entry>>, kv::KvError> {
+) -> Result<Option<Resource<Entry>>, TrappableKvError> {
     let (stores, store) = stores(s, store)?;
     let Some(value) = stores.lookup(store, ObjectKey::new(key)?)? else {
         return Ok(None);
@@ -105,7 +106,7 @@ pub(crate) async fn insert<S: AsyncComputeStore>(
     key: String,
     body: S::GuestBody,
     options: kv::InsertOptions,
-) -> Result<(), kv::KvError> {
+) -> Result<(), TrappableKvError> {
     // A body that is too large is `payload-too-large`, an invalid one `bad-request`.
     let body = s.read_body(body).await?;
     let (stores, store) = stores(s, store)?;
@@ -128,7 +129,7 @@ pub(crate) async fn delete(
     s: &mut impl AsyncComputeStore,
     store: Resource<ObjectStoreKey>,
     key: String,
-) -> Result<bool, kv::KvError> {
+) -> Result<bool, TrappableKvError> {
     let (stores, store) = stores(s, store)?;
     Ok(stores.delete(store, ObjectKey::new(key)?)?)
 }
@@ -137,12 +138,12 @@ pub(crate) async fn list<S: AsyncComputeStore>(
     s: &mut S,
     store: Resource<ObjectStoreKey>,
     options: kv::ListOptions,
-) -> Result<S::Body, kv::KvError> {
+) -> Result<S::Body, TrappableKvError> {
     let (stores, store) = stores(s, store)?;
     let limit = options.limit.unwrap_or(1000);
     let json = stores.list(store, options.cursor, options.prefix, limit)?;
     s.body_from_bytes(json)
-        .map_err(|_| kv::KvError::InternalError)
+        .map_err(|_| kv::KvError::InternalError.into())
 }
 
 pub(crate) fn take_body<S: ComputeStore>(
@@ -161,14 +162,14 @@ pub(crate) fn metadata(
     s: &mut impl ComputeStore,
     entry: Resource<Entry>,
     max_len: u64,
-) -> Result<Option<String>, types::Error> {
+) -> Result<Option<String>, TrappableError> {
     s.with_ctx(|ctx| {
         let entry = ctx.wasi_table.get_mut(&entry)?;
         let Some(md) = entry.metadata.as_ref() else {
             return Ok(None);
         };
         if md.len() > max_len as usize {
-            return Err(types::Error::BufferLen(md.len() as u64));
+            return Err(types::Error::BufferLen(md.len() as u64).into());
         }
         Ok(entry.metadata.take())
     })

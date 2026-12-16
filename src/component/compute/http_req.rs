@@ -4,6 +4,7 @@ use {
             bindings::fastly::compute::{http_body, http_req, http_resp, http_types, types},
             compute::headers::{get_names, get_values},
             http_req::{self as shared, ExtraCacheOverrideDetails},
+            trappable::{TrappableError, TrappableErrorWithDetail},
         },
         error::Error,
         linking::{ComponentCtx, SandboxView},
@@ -21,36 +22,27 @@ use {
 // The v2 apis return additional error through a send-error-detail outparam, but this is a little
 // bit awkward in the context of wit, which lacks the notion of an outparam. As the presence of
 // this value is optional, and only serves to augment additional error context, we instead
-// represent this as a different error result in compute.wit:
-//
-// ```
-// result<T, tuple<option<send-error-detail>, error>>
-// ```
-//
-// The effect of this is that we can no longer rely on the `trappable_error_types` option to
-// `component::bindgen!` to give us a type that represents both an error and a trap. Instead, we
-// get the following translated return type:
-//
-// ```
-// Result<Result<T, (Option<SendErrorDetail>, Error)>, anyhow::Error>
-// ```
-//
-// Where the outer result is for managing errors that should be considered traps, and the inner
-// result is for managing successful return values, or application-level errors that might include
-// additional details. We could wrap up the tuple into an additional error type and declare it as a
-// trappable error, but that's a bit more overhead for only four functions that currently don't
-// populate the send-error-detail.
+// represent this as a different error result in compute.wit, `error-with-detail`, which holds the
+// error and an optional detail. Like the other error types, it is generated as a trappable error,
+// `TrappableErrorWithDetail`.
 
 const MAX_HEADER_NAME_LEN: usize = (1 << 16) - 1;
 
 impl http_req::Host for ComponentCtx {
+    fn convert_error_with_detail(
+        &mut self,
+        err: TrappableErrorWithDetail,
+    ) -> wasmtime::Result<http_req::ErrorWithDetail> {
+        err.into_guest_error()
+    }
+
     async fn send(
         &mut self,
         h: Resource<http_req::Request>,
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
-    ) -> Result<http_resp::ResponseWithBody, http_req::ErrorWithDetail> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+    ) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send(&mut self.sandbox, h, b, backend_name).await
     }
@@ -60,8 +52,8 @@ impl http_req::Host for ComponentCtx {
         h: Resource<http_req::Request>,
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
-    ) -> Result<http_resp::ResponseWithBody, http_req::ErrorWithDetail> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+    ) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_uncached(&mut self.sandbox, h, b, backend_name).await
     }
@@ -71,8 +63,8 @@ impl http_req::Host for ComponentCtx {
         h: Resource<http_req::Request>,
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
-    ) -> Result<Resource<http_req::PendingRequest>, types::Error> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+    ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async(&mut self.sandbox, h, b, backend_name).await
     }
@@ -82,8 +74,8 @@ impl http_req::Host for ComponentCtx {
         h: Resource<http_req::Request>,
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
-    ) -> Result<Resource<http_req::PendingRequest>, types::Error> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+    ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async_uncached(&mut self.sandbox, h, b, backend_name).await
     }
@@ -93,8 +85,8 @@ impl http_req::Host for ComponentCtx {
         h: Resource<http_req::Request>,
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
-    ) -> Result<Resource<http_req::PendingRequest>, types::Error> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+    ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async_uncached_streaming(
             &mut self.sandbox,
@@ -110,8 +102,8 @@ impl http_req::Host for ComponentCtx {
         h: Resource<http_req::Request>,
         b: Resource<http_body::Body>,
         backend_name: Resource<String>,
-    ) -> Result<Resource<http_req::PendingRequest>, types::Error> {
-        let backend_name = self.wasi_table.get(&backend_name).unwrap();
+    ) -> Result<Resource<http_req::PendingRequest>, TrappableError> {
+        let backend_name = self.wasi_table.get(&backend_name)?;
 
         crate::component::http_req::send_async_streaming(&mut self.sandbox, h, b, backend_name)
             .await
@@ -120,28 +112,27 @@ impl http_req::Host for ComponentCtx {
     async fn await_response(
         &mut self,
         h: Resource<http_req::PendingRequest>,
-    ) -> Result<http_resp::ResponseWithBody, http_req::ErrorWithDetail> {
+    ) -> Result<http_resp::ResponseWithBody, TrappableErrorWithDetail> {
         let pending_req = self
             .sandbox_mut()
-            .take_pending_request(h.into())
-            .unwrap()
+            .take_pending_request(h.into())?
             .recv()
             .await
-            .map_err(Into::into)
-            .map_err(types::Error::with_empty_detail)?;
+            .map_err(TrappableError::from)
+            .map_err(TrappableError::with_empty_detail)?;
         let (resp_handle, body_handle) = self.sandbox_mut().insert_response(pending_req);
         Ok((resp_handle.into(), body_handle.into()))
     }
 
-    fn close(&mut self, h: Resource<http_req::Request>) -> Result<(), types::Error> {
+    fn close(&mut self, h: Resource<http_req::Request>) -> Result<(), TrappableError> {
         // We don't do anything with the parts, but we do pass the error up if
         // the handle given doesn't exist
         self.sandbox_mut().take_request_parts(h.into())?;
         Ok(())
     }
 
-    fn upgrade_websocket(&mut self, backend: Resource<String>) -> Result<(), types::Error> {
-        let backend = self.wasi_table.get(&backend).unwrap();
+    fn upgrade_websocket(&mut self, backend: Resource<String>) -> Result<(), TrappableError> {
+        let backend = self.wasi_table.get(&backend)?;
         crate::component::http_req::upgrade_websocket(&mut self.sandbox, backend)
     }
 }
@@ -151,14 +142,14 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         let req = self.sandbox.request_parts(h.into())?;
         let req_method = &req.method;
 
         if req_method.as_str().len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(
-                u64::try_from(req_method.as_str().len()).unwrap(),
-            ));
+            return Err(
+                types::Error::BufferLen(u64::try_from(req_method.as_str().len()).unwrap()).into(),
+            );
         }
 
         Ok(req_method.to_string())
@@ -168,7 +159,7 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         shared::get_uri(self, h, max_len)
     }
 
@@ -176,11 +167,11 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         cache_override: http_req::CacheOverride,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_cache_override(self, h, cache_override)
     }
 
-    fn new(&mut self) -> Result<Resource<http_req::Request>, types::Error> {
+    fn new(&mut self) -> Result<Resource<http_req::Request>, TrappableError> {
         let (parts, _) = Request::new(()).into_parts();
         Ok(self.sandbox_mut().insert_request_parts(parts).into())
     }
@@ -190,7 +181,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         max_len: u64,
         cursor: u32,
-    ) -> Result<(String, Option<u32>), types::Error> {
+    ) -> Result<(String, Option<u32>), TrappableError> {
         let headers = &self.sandbox().request_parts(h.into())?.headers;
 
         let (buf, next) = get_names(headers.keys(), max_len, cursor)?;
@@ -203,7 +194,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         name: String,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -216,7 +207,7 @@ impl http_req::HostRequest for ComponentCtx {
         };
 
         if value.len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(u64::try_from(value.len()).unwrap()));
+            return Err(types::Error::BufferLen(u64::try_from(value.len()).unwrap()).into());
         }
 
         Ok(Some(value.as_bytes().to_owned()))
@@ -228,8 +219,8 @@ impl http_req::HostRequest for ComponentCtx {
         name: String,
         max_len: u64,
         cursor: u32,
-    ) -> Result<(Vec<u8>, Option<u32>), types::Error> {
-        let headers = &self.sandbox().request_parts(h.into()).unwrap().headers;
+    ) -> Result<(Vec<u8>, Option<u32>), TrappableError> {
+        let headers = &self.sandbox().request_parts(h.into())?.headers;
 
         let (buf, next) = get_values(headers, &name, max_len, cursor)?;
 
@@ -241,7 +232,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         name: String,
         values: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -275,7 +266,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         name: String,
         value: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -293,7 +284,7 @@ impl http_req::HostRequest for ComponentCtx {
         h: Resource<http_req::Request>,
         name: String,
         value: Vec<u8>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -310,7 +301,7 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         name: String,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         if name.len() > MAX_HEADER_NAME_LEN {
             return Err(Error::InvalidArgument.into());
         }
@@ -326,20 +317,24 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         method: String,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let method_ref = &mut self.sandbox_mut().request_parts_mut(h.into())?.method;
         *method_ref = Method::from_bytes(method.as_bytes())?;
         Ok(())
     }
 
-    fn set_uri(&mut self, h: Resource<http_req::Request>, uri: String) -> Result<(), types::Error> {
+    fn set_uri(
+        &mut self,
+        h: Resource<http_req::Request>,
+        uri: String,
+    ) -> Result<(), TrappableError> {
         shared::set_uri(self, h, uri)
     }
 
     fn get_version(
         &mut self,
         h: Resource<http_req::Request>,
-    ) -> Result<http_types::HttpVersion, types::Error> {
+    ) -> Result<http_types::HttpVersion, TrappableError> {
         shared::get_version(self, h)
     }
 
@@ -347,7 +342,7 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         version: http_types::HttpVersion,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_version(self, h, version)
     }
 
@@ -355,7 +350,7 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         encodings: http_types::ContentEncodings,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_auto_decompress_response(self, h, encodings)
     }
 
@@ -363,7 +358,7 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         handle: Resource<http_req::Request>,
         backend: Resource<String>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::redirect_to_websocket_proxy(self, handle, backend).await
     }
 
@@ -371,7 +366,7 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         h: Resource<http_req::Request>,
         mode: http_types::FramingHeadersMode,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::set_framing_headers_mode(self, h, mode)
     }
 
@@ -379,7 +374,7 @@ impl http_req::HostRequest for ComponentCtx {
         &mut self,
         req_handle: Resource<http_req::Request>,
         backend: Resource<String>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         shared::redirect_to_grip_proxy(self, req_handle, backend).await
     }
 

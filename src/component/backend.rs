@@ -1,3 +1,4 @@
+use crate::component::trappable::{TrappableError, TrappableOpenError};
 use {
     crate::component::{
         bindings::fastly::compute::{backend, http_types, types},
@@ -23,7 +24,7 @@ pub(crate) fn register_dynamic_backend(
     prefix: String,
     target: String,
     options: Resource<BackendBuilder>,
-) -> Result<Resource<String>, types::Error> {
+) -> Result<Resource<String>, TrappableError> {
     let options = table.delete(options)?;
 
     let name = prefix.as_str();
@@ -31,11 +32,11 @@ pub(crate) fn register_dynamic_backend(
 
     let override_host = if let Some(host_override) = options.host_override {
         if host_override.is_empty() {
-            return Err(types::Error::InvalidArgument);
+            return Err(types::Error::InvalidArgument.into());
         }
 
         if host_override.len() > 1024 {
-            return Err(types::Error::InvalidArgument);
+            return Err(types::Error::InvalidArgument.into());
         }
 
         Some(HeaderValue::from_bytes(host_override.as_bytes())?)
@@ -49,11 +50,11 @@ pub(crate) fn register_dynamic_backend(
     let ca_certs = if use_tls {
         if let Some(ca_cert) = options.ca_cert {
             if ca_cert.is_empty() {
-                return Err(types::Error::InvalidArgument);
+                return Err(types::Error::InvalidArgument.into());
             }
 
             if ca_cert.len() > (64 * 1024) {
-                return Err(types::Error::InvalidArgument);
+                return Err(types::Error::InvalidArgument.into());
             }
 
             let mut byte_cursor = std::io::Cursor::new(ca_cert.as_bytes());
@@ -67,11 +68,11 @@ pub(crate) fn register_dynamic_backend(
 
     let mut cert_host = if let Some(cert_hostname) = options.cert_hostname {
         if cert_hostname.is_empty() {
-            return Err(types::Error::InvalidArgument);
+            return Err(types::Error::InvalidArgument.into());
         }
 
         if cert_hostname.len() > 1024 {
-            return Err(types::Error::InvalidArgument);
+            return Err(types::Error::InvalidArgument.into());
         }
 
         Some(cert_hostname)
@@ -83,12 +84,12 @@ pub(crate) fn register_dynamic_backend(
         if sni_hostname.is_empty() {
             false
         } else if sni_hostname.len() > 1024 {
-            return Err(types::Error::InvalidArgument);
+            return Err(types::Error::InvalidArgument.into());
         } else {
             if let Some(cert_host) = &cert_host {
                 if cert_host != &sni_hostname {
                     // because we're using rustls, we cannot support distinct SNI and cert hostnames
-                    return Err(types::Error::InvalidArgument);
+                    return Err(types::Error::InvalidArgument.into());
                 }
             } else {
                 cert_host = Some(sni_hostname);
@@ -157,7 +158,7 @@ pub(crate) fn exists(sandbox: &mut Sandbox, backend: &str) -> bool {
 pub(crate) fn is_healthy(
     sandbox: &mut Sandbox,
     backend: &str,
-) -> Result<backend::BackendHealth, types::Error> {
+) -> Result<backend::BackendHealth, TrappableError> {
     let backend = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     match &backend.health {
         crate::config::BackendHealth::Unknown => Ok(backend::BackendHealth::Unknown),
@@ -166,7 +167,7 @@ pub(crate) fn is_healthy(
     }
 }
 
-pub(crate) fn is_dynamic(sandbox: &mut Sandbox, backend: &str) -> Result<bool, types::Error> {
+pub(crate) fn is_dynamic(sandbox: &mut Sandbox, backend: &str) -> Result<bool, TrappableError> {
     if sandbox.dynamic_backend(backend).is_some() {
         Ok(true)
     } else if sandbox.backend(backend).is_some() {
@@ -180,14 +181,14 @@ pub(crate) fn get_host(
     sandbox: &mut Sandbox,
     backend: &str,
     max_len: u64,
-) -> Result<String, types::Error> {
+) -> Result<String, TrappableError> {
     let backend = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     let host = backend.uri.host().ok_or(Error::InvalidArgument)?;
 
     if host.len() > usize::try_from(max_len).unwrap() {
         // Report the required length, so that guests (and the adapter's `alloc_result!`) can
         // retry with a large enough buffer.
-        return Err(types::Error::BufferLen(u64::try_from(host.len()).unwrap()));
+        return Err(types::Error::BufferLen(u64::try_from(host.len()).unwrap()).into());
     }
 
     Ok(host.to_owned())
@@ -197,13 +198,13 @@ pub(crate) fn get_override_host(
     sandbox: &mut Sandbox,
     backend: &str,
     max_len: u64,
-) -> Result<Option<Vec<u8>>, types::Error> {
+) -> Result<Option<Vec<u8>>, TrappableError> {
     let backend = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     if let Some(host) = backend.override_host.as_ref() {
         let host = host.to_str()?;
 
         if host.len() > usize::try_from(max_len).unwrap() {
-            return Err(types::Error::BufferLen(u64::try_from(host.len()).unwrap()));
+            return Err(types::Error::BufferLen(u64::try_from(host.len()).unwrap()).into());
         }
 
         Ok(Some(host.as_bytes().to_owned()))
@@ -212,7 +213,7 @@ pub(crate) fn get_override_host(
     }
 }
 
-pub(crate) fn get_port(sandbox: &mut Sandbox, backend: &str) -> Result<u16, types::Error> {
+pub(crate) fn get_port(sandbox: &mut Sandbox, backend: &str) -> Result<u16, TrappableError> {
     let backend = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     match backend.uri.port_u16() {
         Some(port) => Ok(port),
@@ -229,7 +230,7 @@ pub(crate) fn get_port(sandbox: &mut Sandbox, backend: &str) -> Result<u16, type
 pub(crate) fn get_connect_timeout_ms(
     sandbox: &mut Sandbox,
     backend: &str,
-) -> Result<u32, types::Error> {
+) -> Result<u32, TrappableError> {
     // just doing this to get a different error if the backend doesn't exist
     let _ = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     Err(Error::Unsupported {
@@ -241,7 +242,7 @@ pub(crate) fn get_connect_timeout_ms(
 pub(crate) fn get_first_byte_timeout_ms(
     sandbox: &mut Sandbox,
     backend: &str,
-) -> Result<u32, types::Error> {
+) -> Result<u32, TrappableError> {
     // just doing this to get a different error if the backend doesn't exist
     let _ = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     Err(Error::Unsupported {
@@ -253,7 +254,7 @@ pub(crate) fn get_first_byte_timeout_ms(
 pub(crate) fn get_between_bytes_timeout_ms(
     sandbox: &mut Sandbox,
     backend: &str,
-) -> Result<u32, types::Error> {
+) -> Result<u32, TrappableError> {
     // just doing this to get a different error if the backend doesn't exist
     let _ = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     Err(Error::Unsupported {
@@ -262,7 +263,7 @@ pub(crate) fn get_between_bytes_timeout_ms(
     .into())
 }
 
-pub(crate) fn is_tls(sandbox: &mut Sandbox, backend: &str) -> Result<bool, types::Error> {
+pub(crate) fn is_tls(sandbox: &mut Sandbox, backend: &str) -> Result<bool, TrappableError> {
     let backend = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     Ok(backend.uri.scheme() == Some(&http::uri::Scheme::HTTPS))
 }
@@ -270,7 +271,7 @@ pub(crate) fn is_tls(sandbox: &mut Sandbox, backend: &str) -> Result<bool, types
 pub(crate) fn get_tls_min_version(
     sandbox: &mut Sandbox,
     backend: &str,
-) -> Result<Option<http_types::TlsVersion>, types::Error> {
+) -> Result<Option<http_types::TlsVersion>, TrappableError> {
     // just doing this to get a different error if the backend doesn't exist
     let _ = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     // health checks are not enabled in Viceroy :(
@@ -283,7 +284,7 @@ pub(crate) fn get_tls_min_version(
 pub(crate) fn get_tls_max_version(
     sandbox: &mut Sandbox,
     backend: &str,
-) -> Result<Option<http_types::TlsVersion>, types::Error> {
+) -> Result<Option<http_types::TlsVersion>, TrappableError> {
     // just doing this to get a different error if the backend doesn't exist
     let _ = sandbox.backend(backend).ok_or(Error::InvalidArgument)?;
     // health checks are not enabled in Viceroy :(
@@ -296,7 +297,7 @@ pub(crate) fn get_tls_max_version(
 pub(crate) fn get_http_keepalive_time(
     _sandbox: &mut Sandbox,
     _backend: &str,
-) -> Result<backend::TimeoutMs, types::Error> {
+) -> Result<backend::TimeoutMs, TrappableError> {
     Err(Error::Unsupported {
         msg: "backend.get-http-keepalive-time is not supported in Viceroy",
     }
@@ -306,7 +307,7 @@ pub(crate) fn get_http_keepalive_time(
 pub(crate) fn get_tcp_keepalive_enable(
     _sandbox: &mut Sandbox,
     _backend: &str,
-) -> Result<bool, types::Error> {
+) -> Result<bool, TrappableError> {
     Err(Error::Unsupported {
         msg: "backend.get-tcp-keepalive-enable is not supported in Viceroy",
     }
@@ -316,7 +317,7 @@ pub(crate) fn get_tcp_keepalive_enable(
 pub(crate) fn get_tcp_keepalive_interval(
     _sandbox: &mut Sandbox,
     _backend: &str,
-) -> Result<backend::TimeoutSecs, types::Error> {
+) -> Result<backend::TimeoutSecs, TrappableError> {
     Err(Error::Unsupported {
         msg: "backend.get-tcp-keepalive-interval is not supported in Viceroy",
     }
@@ -326,7 +327,7 @@ pub(crate) fn get_tcp_keepalive_interval(
 pub(crate) fn get_tcp_keepalive_probes(
     _sandbox: &mut Sandbox,
     _backend: &str,
-) -> Result<backend::ProbeCount, types::Error> {
+) -> Result<backend::ProbeCount, TrappableError> {
     Err(Error::Unsupported {
         msg: "backend.get-tcp-keepalive-probes is not supported in Viceroy",
     }
@@ -336,7 +337,7 @@ pub(crate) fn get_tcp_keepalive_probes(
 pub(crate) fn get_tcp_keepalive_time(
     _sandbox: &mut Sandbox,
     _backend: &str,
-) -> Result<backend::TimeoutSecs, types::Error> {
+) -> Result<backend::TimeoutSecs, TrappableError> {
     Err(Error::Unsupported {
         msg: "backend.get_tcp_keepalive_time not supported in Viceroy",
     }
@@ -608,7 +609,7 @@ pub(crate) async fn register<S: AsyncComputeStore>(
     prefix: String,
     target: String,
     options: Resource<BackendBuilder>,
-) -> Result<Resource<String>, types::Error> {
+) -> Result<Resource<String>, TrappableError> {
     s.with_ctx(|ctx| {
         register_dynamic_backend(
             &mut ctx.sandbox,
@@ -623,12 +624,12 @@ pub(crate) async fn register<S: AsyncComputeStore>(
 pub(crate) fn open(
     s: &mut impl ComputeStore,
     name: String,
-) -> Result<Resource<String>, types::OpenError> {
+) -> Result<Resource<String>, TrappableOpenError> {
     s.with_ctx(|ctx| {
         if !exists(&mut ctx.sandbox, &name) {
-            return Err(types::OpenError::NotFound);
+            return Err(types::OpenError::NotFound.into());
         }
-        Ok(ctx.wasi_table.push(name).unwrap())
+        Ok(ctx.wasi_table.push(name)?)
     })
 }
 
@@ -650,14 +651,17 @@ pub(crate) fn name(
 }
 
 /// Runs the query `f` on `backend`.
-fn query<T>(
+fn query<T, E>(
     s: &mut impl ComputeStore,
     backend: &Resource<String>,
-    f: impl FnOnce(&mut Sandbox, &str) -> Result<T, types::Error>,
-) -> Result<T, types::Error> {
+    f: impl FnOnce(&mut Sandbox, &str) -> Result<T, E>,
+) -> Result<T, TrappableError>
+where
+    TrappableError: From<E>,
+{
     s.with_ctx(|ctx| {
         let name = ctx.wasi_table.get(backend)?;
-        f(&mut ctx.sandbox, name)
+        Ok(f(&mut ctx.sandbox, name)?)
     })
 }
 
@@ -726,7 +730,7 @@ fn set_healthcheck(
 pub(crate) fn new_healthcheck(
     s: &mut impl ComputeStore,
     host: String,
-) -> Result<Resource<HealthcheckBuilder>, types::Error> {
+) -> Result<Resource<HealthcheckBuilder>, TrappableError> {
     let healthcheck = HealthcheckBuilder::new(host)?;
     Ok(s.with_ctx(|ctx| ctx.wasi_table.push(healthcheck))?)
 }
@@ -736,7 +740,7 @@ fn set_healthcheck_option(
     s: &mut impl ComputeStore,
     healthcheck: &Resource<HealthcheckBuilder>,
     f: impl FnOnce(&mut HealthcheckBuilder) -> Result<(), HealthcheckCreationError>,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     s.with_ctx(|ctx| Ok(f(ctx.wasi_table.get_mut(healthcheck)?)?))
 }
 
@@ -744,7 +748,7 @@ fn set_healthcheck_path(
     s: &mut impl ComputeStore,
     healthcheck: &Resource<HealthcheckBuilder>,
     path: String,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let path = PathAndQuery::from_maybe_shared(path).map_err(Error::from)?;
     set_healthcheck_option(s, healthcheck, |h| h.try_set_path(path))
 }
@@ -759,7 +763,7 @@ pub(crate) mod getters {
                 pub(crate) fn $name(
                     s: &mut impl ComputeStore,
                     backend: &Resource<String>,
-                ) -> Result<$ty, types::Error> {
+                ) -> Result<$ty, TrappableError> {
                     query(s, backend, super::$name)
                 }
             )*
@@ -787,7 +791,7 @@ pub(crate) mod getters {
         s: &mut impl ComputeStore,
         backend: &Resource<String>,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         query(s, backend, |sandbox, name| {
             super::get_host(sandbox, name, max_len)
         })
@@ -797,7 +801,7 @@ pub(crate) mod getters {
         s: &mut impl ComputeStore,
         backend: &Resource<String>,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         query(s, backend, |sandbox, name| {
             super::get_override_host(sandbox, name, max_len)
         })
@@ -876,7 +880,7 @@ pub(crate) mod healthcheck_options {
                     s: &mut impl ComputeStore,
                     healthcheck: &Resource<HealthcheckBuilder>,
                     value: $ty,
-                ) -> Result<(), types::Error> {
+                ) -> Result<(), TrappableError> {
                     set_healthcheck_option(s, healthcheck, |h| h.$try_set(value))
                 }
             )*
@@ -898,7 +902,7 @@ pub(crate) mod healthcheck_options {
         s: &mut impl ComputeStore,
         healthcheck: &Resource<HealthcheckBuilder>,
         value: String,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         set_healthcheck_path(s, healthcheck, value)
     }
 }

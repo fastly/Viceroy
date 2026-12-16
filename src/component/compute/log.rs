@@ -1,3 +1,4 @@
+use crate::component::trappable::TrappableOpenError;
 use {
     crate::component::bindings::fastly::compute::{log, types},
     crate::linking::{ComponentCtx, SandboxView},
@@ -20,11 +21,11 @@ fn is_reserved_endpoint(name: &[u8]) -> bool {
 impl log::Host for ComponentCtx {}
 
 impl log::HostEndpoint for ComponentCtx {
-    fn open(&mut self, name: String) -> Result<Resource<log::Endpoint>, types::OpenError> {
+    fn open(&mut self, name: String) -> Result<Resource<log::Endpoint>, TrappableOpenError> {
         let name = name.as_bytes();
 
         if is_reserved_endpoint(name) {
-            return Err(types::OpenError::Reserved);
+            return Err(types::OpenError::Reserved.into());
         }
 
         Ok(self.sandbox_mut().log_endpoint_handle(name).into())
@@ -40,15 +41,15 @@ impl log::HostEndpoint for ComponentCtx {
         Ok(Resource::new_own(h.rep()))
     }
 
-    fn write(&mut self, h: Resource<log::Endpoint>, msg: Vec<u8>) {
-        let endpoint = self.sandbox().log_endpoint(h.into()).unwrap();
-
+    fn write(&mut self, h: Resource<log::Endpoint>, msg: Vec<u8>) -> wasmtime::Result<()> {
+        let endpoint = self.sandbox().log_endpoint(h.into())?;
         // The log API is infallible, so if we get an error, warn about it
         // rather than bubbling it up through the log API.
         match endpoint.write_entry(&msg) {
             Ok(()) => {}
             Err(err) => tracing::error!("Error writing log message: {:?}", err),
-        }
+        };
+        Ok(())
     }
 
     fn drop(&mut self, _endpoint: Resource<log::Endpoint>) -> wasmtime::Result<()> {

@@ -3,6 +3,7 @@
 //! The trait impls (`component::compute::cache`) only convert arguments and call these. The
 //! functions that hand the guest a body to write stay with the P2 adapters.
 
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
         bindings::fastly::compute::{cache as api, types},
@@ -25,7 +26,7 @@ pub struct ExtraWriteOptions;
 pub struct ExtraGetBodyOptions;
 pub struct ExtraReplaceOptions;
 
-pub(crate) fn unsupported<T>() -> Result<T, types::Error> {
+pub(crate) fn unsupported<T>() -> Result<T, TrappableError> {
     Err(Error::Unsupported {
         msg: "Cache API primitives not yet supported",
     }
@@ -33,9 +34,9 @@ pub(crate) fn unsupported<T>() -> Result<T, types::Error> {
 }
 
 // Utility for remapping the errors.
-pub(crate) fn get_key(key: Vec<u8>) -> Result<CacheKey, types::Error> {
+pub(crate) fn get_key(key: Vec<u8>) -> Result<CacheKey, TrappableError> {
     key.try_into()
-        .map_err(|_| types::Error::BufferLen(CacheKey::MAX_LENGTH as u64))
+        .map_err(|_| types::Error::BufferLen(CacheKey::MAX_LENGTH as u64).into())
 }
 
 pub(crate) fn compute_lookup_state(entry: &crate::cache::CacheEntry) -> api::LookupState {
@@ -163,7 +164,7 @@ impl From<api::WriteOptions> for WriteOptionsWith<api::Request> {
 
 impl<R: 'static> WriteOptionsWith<R> {
     /// The options of a transaction, which takes its request headers from its lookup.
-    fn for_transaction(self) -> Result<WriteOptions, types::Error> {
+    fn for_transaction(self) -> Result<WriteOptions, TrappableError> {
         // No request headers here; request headers come from the original lookup.
         if self.request_headers.is_some() {
             return Err(Error::InvalidArgument.into());
@@ -175,7 +176,7 @@ impl<R: 'static> WriteOptionsWith<R> {
 pub(crate) fn load_request_headers<S: ComputeStore>(
     store: &mut S,
     req_opt: Option<Resource<S::Request>>,
-) -> Result<HeaderMap, types::Error> {
+) -> Result<HeaderMap, TrappableError> {
     let Some(req) = req_opt else {
         return Ok(HeaderMap::default());
     };
@@ -186,7 +187,7 @@ pub(crate) fn load_request_headers<S: ComputeStore>(
 fn entry_task(
     store: &mut impl ComputeStore,
     handle: CacheHandle,
-) -> Result<PendingCacheTask, types::Error> {
+) -> Result<PendingCacheTask, TrappableError> {
     Ok(store.with_ctx(|ctx| ctx.sandbox.pending_cache_task(handle))?)
 }
 
@@ -197,8 +198,8 @@ fn entry_task(
 async fn with_cache_entry<S: AsyncComputeStore, R>(
     store: &mut S,
     handle: Resource<api::Entry>,
-    f: impl AsyncFnOnce(&mut S, &mut CacheEntry) -> Result<R, types::Error>,
-) -> Result<R, types::Error> {
+    f: impl AsyncFnOnce(&mut S, &mut CacheEntry) -> Result<R, TrappableError>,
+) -> Result<R, TrappableError> {
     let handle = CacheHandle::from(handle);
     let task = entry_task(store, handle)?;
     let mut entry = lock_cache_entry(task.lock().await, handle)?;
@@ -209,7 +210,7 @@ pub(crate) async fn transaction_lookup_task<S: AsyncComputeStore>(
     store: &mut S,
     key: Vec<u8>,
     options: LookupOptions<S::Request>,
-) -> Result<PendingCacheTask, types::Error> {
+) -> Result<PendingCacheTask, TrappableError> {
     let headers = load_request_headers(store, options.request_headers)?;
     let always_use_requested_range = options.always_use_requested_range;
 
@@ -243,7 +244,7 @@ pub(crate) async fn transaction_lookup_task<S: AsyncComputeStore>(
 pub(crate) async fn close_entry(
     s: &mut impl AsyncComputeStore,
     entry: Resource<api::Entry>,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let task = s.with_ctx(|ctx| ctx.sandbox.take_cache_entry(entry.into()))?;
     let _ = task.recv().await?;
     Ok(())
@@ -263,7 +264,7 @@ pub(crate) async fn lookup<S: AsyncComputeStore>(
     s: &mut S,
     key: Vec<u8>,
     options: LookupOptions<S::Request>,
-) -> Result<Resource<api::Entry>, types::Error> {
+) -> Result<Resource<api::Entry>, TrappableError> {
     let headers = load_request_headers(s, options.request_headers)?;
     let always_use_requested_range = options.always_use_requested_range;
 
@@ -290,7 +291,7 @@ pub(crate) async fn get_body<S: AsyncComputeStore>(
     s: &mut S,
     entry: Resource<api::Entry>,
     options: api::GetBodyOptions,
-) -> Result<S::Body, types::Error> {
+) -> Result<S::Body, TrappableError> {
     with_cache_entry(s, entry, async |s, entry| {
         // Preemptively (optimistically) start a read. Don't worry, the Drop impl for Body will
         // clean up the copying task.
@@ -311,7 +312,7 @@ pub(crate) async fn transaction_update<S: AsyncComputeStore>(
     s: &mut S,
     entry: Resource<api::Entry>,
     options: WriteOptionsWith<S::Request>,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     let options = options.for_transaction()?;
     // The path here is:
     // InvalidCacheHandle -> FastlyStatus::BADF -> (ABI boundary) ->
@@ -322,7 +323,7 @@ pub(crate) async fn transaction_update<S: AsyncComputeStore>(
 pub(crate) async fn transaction_cancel(
     s: &mut impl AsyncComputeStore,
     entry: Resource<api::Entry>,
-) -> Result<(), types::Error> {
+) -> Result<(), TrappableError> {
     with_cache_entry(s, entry, async |_, entry| {
         if entry.cancel() {
             Ok(())
@@ -336,7 +337,7 @@ pub(crate) async fn transaction_cancel(
 pub(crate) async fn get_state(
     s: &mut impl AsyncComputeStore,
     entry: Resource<api::Entry>,
-) -> Result<api::LookupState, types::Error> {
+) -> Result<api::LookupState, TrappableError> {
     with_cache_entry(s, entry, async |_, entry| Ok(compute_lookup_state(entry))).await
 }
 
@@ -344,7 +345,7 @@ pub(crate) async fn get_user_metadata(
     s: &mut impl AsyncComputeStore,
     entry: Resource<api::Entry>,
     max_len: u64,
-) -> Result<Option<Vec<u8>>, types::Error> {
+) -> Result<Option<Vec<u8>>, TrappableError> {
     with_cache_entry(s, entry, async |_, entry| {
         let md_bytes = entry
             .found()
@@ -352,7 +353,7 @@ pub(crate) async fn get_user_metadata(
             .ok_or(crate::Error::CacheError(crate::cache::Error::Missing))?;
         let len = md_bytes.len() as u64;
         if len > max_len {
-            return Err(types::Error::BufferLen(len));
+            return Err(types::Error::BufferLen(len).into());
         }
         Ok(Some(md_bytes.into()))
     })
@@ -362,7 +363,7 @@ pub(crate) async fn get_user_metadata(
 pub(crate) async fn get_length(
     s: &mut impl AsyncComputeStore,
     entry: Resource<api::Entry>,
-) -> Result<Option<u64>, types::Error> {
+) -> Result<Option<u64>, TrappableError> {
     with_cache_entry(s, entry, async |_, entry| {
         let Some(found) = entry.found() else {
             return Ok(None);
@@ -375,7 +376,7 @@ pub(crate) async fn get_length(
 pub(crate) async fn get_max_age_ns(
     s: &mut impl AsyncComputeStore,
     entry: Resource<api::Entry>,
-) -> Result<Option<u64>, types::Error> {
+) -> Result<Option<u64>, TrappableError> {
     with_cache_entry(s, entry, async |_, entry| {
         if let Some(found) = entry.found() {
             Ok(Some(found.meta().max_age().as_nanos().try_into().unwrap()))
@@ -389,10 +390,13 @@ pub(crate) async fn get_max_age_ns(
 pub(crate) async fn get_age_ns(
     s: &mut impl AsyncComputeStore,
     entry: Resource<api::Entry>,
-) -> Result<Option<u64>, types::Error> {
+) -> Result<Option<u64>, TrappableError> {
     with_cache_entry(s, entry, async |_, entry| {
         if let Some(found) = entry.found() {
-            Ok(Some(found.meta().age().as_nanos().try_into().unwrap()))
+            // The guest sets the initial age, so the age can pass `u64::MAX` nanoseconds.
+            Ok(Some(
+                found.meta().age().as_nanos().try_into().unwrap_or(u64::MAX),
+            ))
         } else {
             Ok(None)
         }
@@ -401,7 +405,7 @@ pub(crate) async fn get_age_ns(
 }
 
 /// `replace-entry` and the functions that use it, which Viceroy doesn't support yet.
-pub(crate) fn replace(key: Vec<u8>) -> Result<Resource<CacheReplaceHandle>, types::Error> {
+pub(crate) fn replace(key: Vec<u8>) -> Result<Resource<CacheReplaceHandle>, TrappableError> {
     let _key: CacheKey = get_key(key)?;
     unsupported()
 }

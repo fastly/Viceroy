@@ -11,77 +11,78 @@ use wasmtime_wasi::clocks::WasiClocksView;
 use wasmtime_wasi_io::IoView;
 
 impl wasi::clocks::wall_clock::Host for ComponentCtx {
-    fn now(&mut self) -> wasi::clocks::wall_clock::Datetime {
-        let x =
-            wasmtime_wasi::p2::bindings::clocks::wall_clock::Host::now(&mut self.clocks()).unwrap();
-        wasi::clocks::wall_clock::Datetime {
+    fn now(&mut self) -> wasmtime::Result<wasi::clocks::wall_clock::Datetime> {
+        let x = wasmtime_wasi::p2::bindings::clocks::wall_clock::Host::now(&mut self.clocks())?;
+        Ok(wasi::clocks::wall_clock::Datetime {
             seconds: x.seconds,
             nanoseconds: x.nanoseconds,
-        }
+        })
     }
 
-    fn resolution(&mut self) -> wasi::clocks::wall_clock::Datetime {
+    fn resolution(&mut self) -> wasmtime::Result<wasi::clocks::wall_clock::Datetime> {
         let x =
-            wasmtime_wasi::p2::bindings::clocks::wall_clock::Host::resolution(&mut self.clocks())
-                .unwrap();
-        wasi::clocks::wall_clock::Datetime {
+            wasmtime_wasi::p2::bindings::clocks::wall_clock::Host::resolution(&mut self.clocks())?;
+        Ok(wasi::clocks::wall_clock::Datetime {
             seconds: x.seconds,
             nanoseconds: x.nanoseconds,
-        }
+        })
     }
 }
 
 impl wasi::clocks::monotonic_clock::Host for ComponentCtx {
-    fn now(&mut self) -> wasi::clocks::monotonic_clock::Instant {
-        wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host::now(&mut self.clocks()).unwrap()
+    fn now(&mut self) -> wasmtime::Result<wasi::clocks::monotonic_clock::Instant> {
+        wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host::now(&mut self.clocks())
     }
 
-    fn resolution(&mut self) -> wasi::clocks::monotonic_clock::Duration {
+    fn resolution(&mut self) -> wasmtime::Result<wasi::clocks::monotonic_clock::Duration> {
         wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host::resolution(&mut self.clocks())
-            .unwrap()
     }
 
     fn subscribe_instant(
         &mut self,
         when: wasi::clocks::monotonic_clock::Instant,
-    ) -> Resource<wasi::clocks::monotonic_clock::Pollable> {
+    ) -> wasmtime::Result<Resource<wasi::clocks::monotonic_clock::Pollable>> {
         wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host::subscribe_instant(
             &mut self.clocks(),
             when,
         )
-        .unwrap()
     }
 
     fn subscribe_duration(
         &mut self,
         when: wasi::clocks::monotonic_clock::Duration,
-    ) -> Resource<wasi::clocks::monotonic_clock::Pollable> {
+    ) -> wasmtime::Result<Resource<wasi::clocks::monotonic_clock::Pollable>> {
         wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host::subscribe_duration(
             &mut self.clocks(),
             when,
         )
-        .unwrap()
     }
 }
 
 impl wasi::io::poll::Host for ComponentCtx {
-    async fn poll(&mut self, pollables: Vec<Resource<wasi::io::poll::Pollable>>) -> Vec<u32> {
-        wasmtime_wasi::p2::bindings::io::poll::Host::poll(&mut self.table(), pollables)
-            .await
-            .unwrap()
+    async fn poll(
+        &mut self,
+        pollables: Vec<Resource<wasi::io::poll::Pollable>>,
+    ) -> wasmtime::Result<Vec<u32>> {
+        wasmtime_wasi::p2::bindings::io::poll::Host::poll(&mut self.table(), pollables).await
     }
 }
 
 impl wasi::io::poll::HostPollable for ComponentCtx {
-    async fn ready(&mut self, pollable: Resource<wasi::io::poll::Pollable>) -> bool {
+    async fn ready(
+        &mut self,
+        pollable: Resource<wasi::io::poll::Pollable>,
+    ) -> wasmtime::Result<bool> {
         wasmtime_wasi::p2::bindings::io::poll::HostPollable::ready(&mut self.table(), pollable)
             .await
-            .unwrap()
     }
-    async fn block(&mut self, pollable: Resource<wasi::io::poll::Pollable>) {
+    async fn block(
+        &mut self,
+        pollable: Resource<wasi::io::poll::Pollable>,
+    ) -> wasmtime::Result<()> {
         wasmtime_wasi::p2::bindings::io::poll::HostPollable::block(&mut self.table(), pollable)
-            .await
-            .unwrap()
+            .await?;
+        Ok(())
     }
     fn drop(&mut self, pollable: Resource<wasi::io::poll::Pollable>) -> wasmtime::Result<()> {
         wasmtime_wasi::p2::bindings::io::poll::HostPollable::drop(&mut self.table(), pollable)
@@ -91,9 +92,11 @@ impl wasi::io::poll::HostPollable for ComponentCtx {
 impl wasi::io::error::Host for ComponentCtx {}
 
 impl wasi::io::error::HostError for ComponentCtx {
-    fn to_debug_string(&mut self, self_: Resource<wasi::io::error::Error>) -> String {
+    fn to_debug_string(
+        &mut self,
+        self_: Resource<wasi::io::error::Error>,
+    ) -> wasmtime::Result<String> {
         wasmtime_wasi::p2::bindings::io::error::HostError::to_debug_string(&mut self.table(), self_)
-            .unwrap()
     }
 
     fn drop(&mut self, rep: Resource<wasi::io::error::Error>) -> wasmtime::Result<()> {
@@ -173,12 +176,11 @@ impl wasi::io::streams::HostOutputStream for ComponentCtx {
     fn subscribe(
         &mut self,
         self_: Resource<wasi::io::streams::OutputStream>,
-    ) -> Resource<wasi::io::streams::Pollable> {
+    ) -> wasmtime::Result<Resource<wasi::io::streams::Pollable>> {
         wasmtime_wasi::p2::bindings::io::streams::HostOutputStream::subscribe(
             &mut self.table(),
             self_,
         )
-        .unwrap()
     }
 
     fn write_zeroes(
@@ -298,12 +300,11 @@ impl wasi::io::streams::HostInputStream for ComponentCtx {
     fn subscribe(
         &mut self,
         self_: Resource<wasi::io::streams::InputStream>,
-    ) -> Resource<wasi::io::streams::Pollable> {
+    ) -> wasmtime::Result<Resource<wasi::io::streams::Pollable>> {
         wasmtime_wasi::p2::bindings::io::streams::HostInputStream::subscribe(
             &mut self.table(),
             self_,
         )
-        .unwrap()
     }
 
     async fn drop(
@@ -316,76 +317,70 @@ impl wasi::io::streams::HostInputStream for ComponentCtx {
 }
 
 impl wasi::random::random::Host for ComponentCtx {
-    fn get_random_bytes(&mut self, len: u64) -> Vec<u8> {
+    fn get_random_bytes(&mut self, len: u64) -> wasmtime::Result<Vec<u8>> {
         wasmtime_wasi::p2::bindings::random::random::Host::get_random_bytes(
             &mut self.wasi_random,
             len,
         )
-        .unwrap()
     }
 
-    fn get_random_u64(&mut self) -> u64 {
+    fn get_random_u64(&mut self) -> wasmtime::Result<u64> {
         wasmtime_wasi::p2::bindings::random::random::Host::get_random_u64(&mut self.wasi_random)
-            .unwrap()
     }
 }
 
 impl wasi::random::insecure::Host for ComponentCtx {
-    fn get_insecure_random_bytes(&mut self, len: u64) -> Vec<u8> {
+    fn get_insecure_random_bytes(&mut self, len: u64) -> wasmtime::Result<Vec<u8>> {
         wasmtime_wasi::p2::bindings::random::insecure::Host::get_insecure_random_bytes(
             &mut self.wasi_random,
             len,
         )
-        .unwrap()
     }
 
-    fn get_insecure_random_u64(&mut self) -> u64 {
+    fn get_insecure_random_u64(&mut self) -> wasmtime::Result<u64> {
         wasmtime_wasi::p2::bindings::random::insecure::Host::get_insecure_random_u64(
             &mut self.wasi_random,
         )
-        .unwrap()
     }
 }
 
 impl wasi::random::insecure_seed::Host for ComponentCtx {
-    fn insecure_seed(&mut self) -> (u64, u64) {
+    fn insecure_seed(&mut self) -> wasmtime::Result<(u64, u64)> {
         wasmtime_wasi::p2::bindings::random::insecure_seed::Host::insecure_seed(
             &mut self.wasi_random,
         )
-        .unwrap()
     }
 }
 
 impl wasi::cli::environment::Host for ComponentCtx {
-    fn get_environment(&mut self) -> Vec<(String, String)> {
+    fn get_environment(&mut self) -> wasmtime::Result<Vec<(String, String)>> {
         wasmtime_wasi::p2::bindings::cli::environment::Host::get_environment(&mut self.cli())
-            .unwrap()
     }
 
-    fn get_arguments(&mut self) -> Vec<String> {
-        wasmtime_wasi::p2::bindings::cli::environment::Host::get_arguments(&mut self.cli()).unwrap()
+    fn get_arguments(&mut self) -> wasmtime::Result<Vec<String>> {
+        wasmtime_wasi::p2::bindings::cli::environment::Host::get_arguments(&mut self.cli())
     }
 
-    fn initial_cwd(&mut self) -> Option<String> {
-        wasmtime_wasi::p2::bindings::cli::environment::Host::initial_cwd(&mut self.cli()).unwrap()
+    fn initial_cwd(&mut self) -> wasmtime::Result<Option<String>> {
+        wasmtime_wasi::p2::bindings::cli::environment::Host::initial_cwd(&mut self.cli())
     }
 }
 
 impl wasi::cli::stdin::Host for ComponentCtx {
-    fn get_stdin(&mut self) -> Resource<wasi::cli::stdin::InputStream> {
-        wasmtime_wasi::p2::bindings::cli::stdin::Host::get_stdin(&mut self.cli()).unwrap()
+    fn get_stdin(&mut self) -> wasmtime::Result<Resource<wasi::cli::stdin::InputStream>> {
+        wasmtime_wasi::p2::bindings::cli::stdin::Host::get_stdin(&mut self.cli())
     }
 }
 
 impl wasi::cli::stdout::Host for ComponentCtx {
-    fn get_stdout(&mut self) -> Resource<wasi::cli::stdout::OutputStream> {
-        wasmtime_wasi::p2::bindings::cli::stdout::Host::get_stdout(&mut self.cli()).unwrap()
+    fn get_stdout(&mut self) -> wasmtime::Result<Resource<wasi::cli::stdout::OutputStream>> {
+        wasmtime_wasi::p2::bindings::cli::stdout::Host::get_stdout(&mut self.cli())
     }
 }
 
 impl wasi::cli::stderr::Host for ComponentCtx {
-    fn get_stderr(&mut self) -> Resource<wasi::cli::stderr::OutputStream> {
-        wasmtime_wasi::p2::bindings::cli::stderr::Host::get_stderr(&mut self.cli()).unwrap()
+    fn get_stderr(&mut self) -> wasmtime::Result<Resource<wasi::cli::stderr::OutputStream>> {
+        wasmtime_wasi::p2::bindings::cli::stderr::Host::get_stderr(&mut self.cli())
     }
 }
 
@@ -422,23 +417,25 @@ impl wasi::cli::terminal_output::HostTerminalOutput for ComponentCtx {
 impl wasi::cli::terminal_output::Host for ComponentCtx {}
 
 impl wasi::cli::terminal_stdin::Host for ComponentCtx {
-    fn get_terminal_stdin(&mut self) -> Option<Resource<wasi::cli::terminal_input::TerminalInput>> {
-        None
+    fn get_terminal_stdin(
+        &mut self,
+    ) -> wasmtime::Result<Option<Resource<wasi::cli::terminal_input::TerminalInput>>> {
+        Ok(None)
     }
 }
 
 impl wasi::cli::terminal_stdout::Host for ComponentCtx {
     fn get_terminal_stdout(
         &mut self,
-    ) -> Option<Resource<wasi::cli::terminal_output::TerminalOutput>> {
-        None
+    ) -> wasmtime::Result<Option<Resource<wasi::cli::terminal_output::TerminalOutput>>> {
+        Ok(None)
     }
 }
 
 impl wasi::cli::terminal_stderr::Host for ComponentCtx {
     fn get_terminal_stderr(
         &mut self,
-    ) -> Option<Resource<wasi::cli::terminal_output::TerminalOutput>> {
-        None
+    ) -> wasmtime::Result<Option<Resource<wasi::cli::terminal_output::TerminalOutput>>> {
+        Ok(None)
     }
 }

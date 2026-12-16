@@ -1,5 +1,6 @@
 //! The `fastly:compute/acl` hostcalls, written once over [`ComputeStore`].
 
+use crate::component::trappable::{TrappableAclError, TrappableOpenError};
 use {
     crate::component::{
         bindings::fastly::compute::{acl, types},
@@ -15,7 +16,7 @@ pub type AclRef = Arc<crate::acl::Acl>;
 pub(crate) fn open(
     s: &mut impl ComputeStore,
     acl_name: String,
-) -> Result<Resource<AclRef>, types::OpenError> {
+) -> Result<Resource<AclRef>, TrappableOpenError> {
     s.with_ctx(|ctx| {
         let acl = ctx
             .sandbox
@@ -23,7 +24,7 @@ pub(crate) fn open(
             .ok_or(types::OpenError::NotFound)?;
         ctx.wasi_table
             .push(Arc::clone(acl))
-            .map_err(|_| types::OpenError::LimitExceeded)
+            .map_err(|_| types::OpenError::LimitExceeded.into())
     })
 }
 
@@ -31,9 +32,9 @@ pub(crate) async fn lookup<S: AsyncComputeStore>(
     s: &mut S,
     acl: Resource<AclRef>,
     ip_addr: types::IpAddress,
-) -> Result<Option<S::Body>, acl::AclError> {
+) -> Result<Option<S::Body>, TrappableAclError> {
     // The ACL is shared, so the lookup runs without holding the store.
-    let acl = s.get_resource(&acl).unwrap();
+    let acl = s.get_resource(&acl)?;
     match acl.lookup(ip_addr.into()) {
         Some(entry) => {
             let body =

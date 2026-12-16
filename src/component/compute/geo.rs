@@ -1,3 +1,4 @@
+use crate::component::trappable::TrappableError;
 use {
     crate::component::{
         bindings::fastly::compute::{geo, types},
@@ -11,7 +12,7 @@ impl geo::Host for ComponentCtx {
         &mut self,
         addr: types::IpAddress,
         max_len: u64,
-    ) -> Result<String, types::Error> {
+    ) -> Result<String, TrappableError> {
         shared::lookup(self, addr, max_len).await
     }
 }
