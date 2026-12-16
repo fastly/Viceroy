@@ -37,6 +37,7 @@ pub use {
     execute::ExecuteCtxBuilder,
     execute::ProfilingConfig,
     execute::WasmFeatures,
+    execute::default_wasm_features,
     service::{RequestService, ViceroyService},
     upstream::BackendConnector,
     wasmtime::ProfilingStrategy,

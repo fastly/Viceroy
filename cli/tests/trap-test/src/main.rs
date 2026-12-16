@@ -1,7 +1,7 @@
 use std::{collections::HashSet, path::PathBuf};
 use {
     http::{Request, StatusCode},
-    viceroy_lib::{ExecuteCtx, ProfilingConfig, WasmFeatures, body::Body},
+    viceroy_lib::{ExecuteCtx, ProfilingConfig, body::Body, default_wasm_features},
 };
 
 /// A catch-all error, so we can easily use `?` in test cases.
@@ -22,7 +22,7 @@ async fn fatal_error_traps_impl(adapt_core_wasm: bool) -> TestResult {
         HashSet::new(),
         viceroy_lib::config::UnknownImportBehavior::LinkError,
         adapt_core_wasm,
-        WasmFeatures::default(),
+        default_wasm_features(),
     )?;
     let req = Request::get("http://127.0.0.1:7676/").body(Body::empty())?;
     let local = "127.0.0.1:80".parse().unwrap();

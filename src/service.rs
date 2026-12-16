@@ -38,12 +38,11 @@ impl ViceroyService {
     ///
     /// ```no_run
     /// # use std::collections::HashSet;
-    /// # use wasmtime::WasmFeatures;
     /// use viceroy_lib::{Error, ExecuteCtx, ProfilingConfig, ViceroyService};
     /// # use viceroy_lib::config::UnknownImportBehavior;
     /// # fn f() -> Result<(), Error> {
     /// let adapt_core_wasm = false;
-    /// let wasm_features = WasmFeatures::default();
+    /// let wasm_features = viceroy_lib::default_wasm_features();
     /// let ctx = ExecuteCtx::new(
     ///     "path/to/a/file.wasm",
     ///     ProfilingConfig::None,

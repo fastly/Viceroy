@@ -441,7 +441,6 @@ impl ExecuteCtx {
     ///
     /// ```no_run
     /// # use std::collections::HashSet;
-    /// # use wasmtime::WasmFeatures;
     /// use http::Request;
     /// use viceroy_lib::body::Body;
     /// # use viceroy_lib::{Error, ExecuteCtx, ProfilingConfig, ViceroyService};
@@ -449,7 +448,7 @@ impl ExecuteCtx {
     /// # async fn f() -> Result<(), Error> {
     /// # let req = Request::new(Body::empty());
     /// let adapt_core_wasm = false;
-    /// let wasm_features = WasmFeatures::default();
+    /// let wasm_features = viceroy_lib::default_wasm_features();
     /// let ctx = ExecuteCtx::new(
     ///     "path/to/a/file.wasm",
     ///     ProfilingConfig::None,
@@ -1186,7 +1185,7 @@ impl ExecuteCtxBuilder {
             wasi_modules: Default::default(),
             unknown_import_behavior: Default::default(),
             adapt_components: Default::default(),
-            wasm_features: Default::default(),
+            wasm_features: default_wasm_features(),
             debug_info: Default::default(),
             backtrace_details: Default::default(),
             gdbstub: None,
@@ -1381,6 +1380,8 @@ impl ExecuteCtxBuilder {
     }
 
     /// Set which wasm proposals to enable for this execution context.
+    ///
+    /// The default is [`default_wasm_features`].
     pub fn set_wasm_features(&mut self, wasm_features: WasmFeatures) {
         self.wasm_features = wasm_features;
     }
@@ -1625,6 +1626,22 @@ impl Drop for ExecuteCtx {
     }
 }
 
+/// The Wasm proposals that Fastly Compute's production compiler enables.
+///
+/// This is modeled as a delta from wasmtime's default which generally tracks
+/// phase 4 stable proposals and other stability gates in wasmtime.  When
+/// updating wasmtime in Viceroy, this should be audited.
+pub fn default_wasm_features() -> WasmFeatures {
+    let enabled =
+        WasmFeatures::TAIL_CALL | WasmFeatures::WIDE_ARITHMETIC | WasmFeatures::CUSTOM_PAGE_SIZES;
+    let disabled = WasmFeatures::MEMORY64
+        | WasmFeatures::THREADS
+        | WasmFeatures::GC
+        | WasmFeatures::GC_TYPES
+        | WasmFeatures::EXCEPTIONS;
+    WasmFeatures::default().union(enabled).difference(disabled)
+}
+
 fn configure_wasmtime(
     wasm_features: WasmFeatures,
     profiling_strategy: ProfilingStrategy,
@@ -1648,7 +1665,10 @@ fn configure_wasmtime(
 
     config.allocation_strategy(InstanceAllocationStrategy::OnDemand);
 
+    // `wasm_features()` applies deltas to Wasmtime's defaults, so enable our set and disable
+    // the rest to get exactly `wasm_features`.
     config.wasm_features(wasm_features, true);
+    config.wasm_features(!wasm_features, false);
 
     // Wasm permits the "relaxed" instructions to be nondeterministic
     // between runs, but requires them to be deterministic within runs.
@@ -1658,12 +1678,6 @@ fn configure_wasmtime(
     // that it works consistently even if the initialization runs on a
     // different host architecture.
     config.relaxed_simd_deterministic(true);
-
-    // Enable the wide-arithmetic feature, which has now been voted
-    // to phase-4.
-    config.wasm_wide_arithmetic(true);
-
-    config.wasm_custom_page_sizes(true);
 
     config
 }
@@ -1727,7 +1741,10 @@ impl fmt::Display for ByteFormatter {
 
 #[cfg(test)]
 mod tests {
-    use crate::execute::ByteFormatter;
+    use super::{
+        BacktraceDetails, ByteFormatter, Engine, ProfilingStrategy, WasmFeatures,
+        configure_wasmtime, default_wasm_features,
+    };
 
     #[test]
     fn test_byte_formatter() {
@@ -1764,5 +1781,49 @@ mod tests {
     #[test]
     fn test_byte_formatter_saturates_at_largest_unit() {
         assert_eq!(ByteFormatter(1125899906842624).to_string(), "1024.0 TiB");
+    }
+
+    /// Compile `wat` with Viceroy's engine configuration for `features`.
+    fn compile(features: WasmFeatures, wat: &str) -> Result<wasmtime::Module, wasmtime::Error> {
+        let config = configure_wasmtime(
+            features,
+            ProfilingStrategy::None,
+            false,
+            false,
+            BacktraceDetails::default(),
+            None,
+        );
+        let engine = Engine::new(&config)?;
+        wasmtime::Module::new(&engine, wat)
+    }
+
+    /// The default proposals match those that Fastly's production compiler accepts.
+    #[test]
+    fn default_wasm_features_match_production() {
+        let accepted = [
+            ("tail calls", "(module (func return_call 0))"),
+            (
+                "wide arithmetic",
+                "(module (func (param i64 i64 i64 i64) (result i64 i64) local.get 0 local.get 1 local.get 2 local.get 3 i64.add128))",
+            ),
+            ("custom page sizes", "(module (memory 1 (pagesize 1)))"),
+        ];
+        let rejected = [
+            ("memory64", "(module (memory i64 1))"),
+            ("threads", "(module (memory 1 1 shared))"),
+            ("gc", "(module (type (struct)))"),
+            ("exceptions", "(module (tag))"),
+        ];
+        for (name, wat) in accepted {
+            if let Err(e) = compile(default_wasm_features(), wat) {
+                panic!("{name} rejected: {e:?}");
+            }
+        }
+        for (name, wat) in rejected {
+            assert!(
+                compile(default_wasm_features(), wat).is_err(),
+                "{name} accepted"
+            );
+        }
     }
 }
