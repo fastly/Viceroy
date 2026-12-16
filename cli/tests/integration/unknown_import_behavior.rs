@@ -40,8 +40,10 @@ async fn trap_behavior_function_called() -> TestResult {
         body.contains("error while executing at wasm backtrace"),
         "missing expected string: {body:?}"
     );
+    // Wasmtime names the frame from the guest's debug info when it has it (`main`), and from its
+    // symbol otherwise (`unknown_import::main::h…`), so look for the source location instead.
     assert!(
-        body.contains("unknown_import::main::"),
+        body.contains("unknown-import.rs:10:"),
         "missing expected string: {body:?}"
     );
 

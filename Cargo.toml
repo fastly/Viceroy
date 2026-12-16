@@ -164,18 +164,18 @@ url = "2.3.1"
 bytes = "1.12.1"
 
 # Wasmtime dependencies
-wasmtime = { version =  "46.0.3", features = ["anyhow", "call-hook", "debug"] }
+wasmtime = { version =  "48.0.11", features = ["anyhow", "call-hook", "debug"] }
 # Wasmtime's guest-debugger host, which drives a guest under the gdbstub component for
 # `--gdbstub`. It is an internal Wasmtime crate, so it must be pinned to Wasmtime's exact version.
-wasmtime-internal-debugger = "=46.0.3"
-wasmtime-wasi = "46.0.3"
-wasmtime-wasi-io = "46.0.3"
-wasmtime-wasi-nn = "46.0.3"
-wiggle = "46.0.3"
+wasmtime-internal-debugger = "=48.0.11"
+wasmtime-wasi = "48.0.11"
+wasmtime-wasi-io = "48.0.11"
+wasmtime-wasi-nn = "48.0.11"
+wiggle = "48.0.11"
 
 # The wasm-tools crates below are also used internally by
-# wasmtime. Keep them on the exact versions wasmtime 46.0.3 depends on,
-# otherwise the build ends up with two copies of each: ours and wasmtime's.
+# wasmtime. Ideally they're on the exact versions wasmtime 48.0.11 depends on
+# (0.254), otherwise the build ends up with two copies of each: ours and wasmtime's.
 #
 # However, to support custom page size, we need to use a more recent version
 # of wasm-tools. With the next wasmtime bump, we can hopefully unify the
@@ -190,10 +190,10 @@ wasm-encoder = { version = "0.262.0", features = ["wasmparser"] }
 wit-component = "0.262.0"
 # Disable the "serde" feature which we don't need.
 wasm-metadata = { version = "0.262.0", default-features = false }
-# Unlike the crates above, this must be newer than Wasmtime's internal version:
-# entity_impl! in the older release uses primitive constants deprecated in Rust 1.99.
-# Stay on the 0.135 series to preserve support for our Rust 1.95 minimum.
-cranelift-entity = "0.135.7"
+# The series Wasmtime 48 uses. Don't go below 0.135: entity_impl! in older releases uses
+# primitive constants deprecated in Rust 1.99. Newer series need a newer Rust than our 1.95
+# minimum.
+cranelift-entity = "0.135.11"
 
 # test fixtures, used only in dev-dependencies
 test-fixtures-artifacts = { path = "test-fixtures/artifacts" }

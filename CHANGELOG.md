@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Update to Wasmtime 48.
+
 - Component hostcalls trap instead of panicking on unexpected host errors, such as a full
   resource table or a handle the host can't find.
 
