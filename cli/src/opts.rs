@@ -331,12 +331,13 @@ impl SharedArgs {
     }
 
     pub fn wasm_features(&self) -> WasmFeatures {
-        let mut wasm_features = WasmFeatures::default();
+        let mut wasm_features = viceroy_lib::default_wasm_features();
         if self.wasm_exceptions {
-            wasm_features.insert(WasmFeatures::EXCEPTIONS);
+            // Exceptions depends on gc types.
+            wasm_features.insert(WasmFeatures::EXCEPTIONS | WasmFeatures::GC_TYPES);
         }
         if self.wasm_gc {
-            wasm_features.insert(WasmFeatures::GC);
+            wasm_features.insert(WasmFeatures::GC | WasmFeatures::GC_TYPES);
         }
         if self.wasm_cm_gc {
             wasm_features.insert(WasmFeatures::CM_GC);

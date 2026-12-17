@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Update to Wasmtime 48.
+
+- Enable the same Wasm proposals as production, including disabling those
+  enabled by default in upstream wasmtime.
+
 - Component hostcalls trap instead of panicking on unexpected host errors, such as a full
   resource table or a handle the host can't find.
 
