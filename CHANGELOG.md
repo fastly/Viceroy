@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Support loading wasm from bytes and improve import trap behavior ([#797](https://github.com/fastly/Viceroy/pull/797))
+
 - Update to Wasmtime 48.
 
 - Enable the same Wasm proposals as production, including disabling those
