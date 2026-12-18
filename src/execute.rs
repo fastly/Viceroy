@@ -26,6 +26,7 @@ use {
         shielding_site::ShieldingSites,
         upstream::TlsConfig,
     },
+    anyhow::Context as _,
     futures::{
         Future,
         task::{Context, Poll},
@@ -34,8 +35,9 @@ use {
     hyper::{Request, Response},
     pin_project::pin_project,
     std::{
+        borrow::Cow,
         collections::HashSet,
-        fmt, fs,
+        fmt,
         io::Write,
         net::{Ipv4Addr, SocketAddr},
         path::{Path, PathBuf},
@@ -47,9 +49,10 @@ use {
         thread::{self, JoinHandle},
         time::{Duration, Instant, SystemTime},
     },
-    tokio::sync::Mutex as AsyncMutex,
-    tokio::sync::mpsc,
-    tokio::sync::oneshot::{self, Sender},
+    tokio::sync::{
+        Mutex as AsyncMutex, mpsc,
+        oneshot::{self, Sender},
+    },
     tracing::{Instrument, Level, error, event, info, info_span},
     wasmtime::{
         Engine, GuestProfiler, InstancePre, Linker, Module, ProfilingStrategy, Store,
@@ -1150,16 +1153,59 @@ impl ExecuteCtx {
     }
 }
 
+/// Where to load the wasm module from for this execution context.
+#[derive(Debug, Clone)]
+pub enum WasmSource {
+    /// Wasm will be read from a file at the given path
+    File(PathBuf),
+    /// Wasm has already been read into memory. An optional
+    /// file path may be provided to improve error messages and
+    /// debugging.
+    InMemory(Vec<u8>, Option<PathBuf>),
+}
+
+impl From<PathBuf> for WasmSource {
+    fn from(path: PathBuf) -> Self {
+        WasmSource::File(path)
+    }
+}
+
+/// Controls what to do when an import is not provided by the host.
+/// Core wasm modules and components are controlled separately.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnknownImportBehaviorPair {
+    module: UnknownImportBehavior,
+    component: UnknownImportBehavior,
+}
+
+impl From<UnknownImportBehavior> for UnknownImportBehaviorPair {
+    fn from(behavior: UnknownImportBehavior) -> Self {
+        Self {
+            module: behavior,
+            component: behavior,
+        }
+    }
+}
+
+impl From<(UnknownImportBehavior, UnknownImportBehavior)> for UnknownImportBehaviorPair {
+    fn from(pair: (UnknownImportBehavior, UnknownImportBehavior)) -> Self {
+        Self {
+            module: pair.0,
+            component: pair.1,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ExecuteCtxBuilder {
-    /// Path to the module to run.
-    module_path: PathBuf,
+    /// Where to load the wasm module from for this execution context.
+    source: WasmSource,
     /// How execution of this module should be profiled, if at all.
     profiling: ProfilingConfig,
     /// The experimental wasi modules to link against.
     wasi_modules: HashSet<ExperimentalModule>,
     /// What to do with imports the host does not provide.
-    unknown_import_behavior: UnknownImportBehavior,
+    unknown_import_behavior: UnknownImportBehaviorPair,
     /// Whether to adapt core wasm modules to components before running them.
     adapt_components: bool,
     /// The wasm proposals to enable.
@@ -1179,8 +1225,14 @@ pub struct ExecuteCtxBuilder {
 
 impl ExecuteCtxBuilder {
     pub fn new(module_path: PathBuf) -> Self {
+        Self::from_source(module_path)
+    }
+
+    /// Constructs an [`ExecuteCtxBuilder`] from the wasm source, which
+    /// may be a file or in-memory bytes.
+    pub fn from_source(source: impl Into<WasmSource>) -> Self {
         Self {
-            module_path,
+            source: source.into(),
             profiling: Default::default(),
             wasi_modules: Default::default(),
             unknown_import_behavior: Default::default(),
@@ -1198,7 +1250,7 @@ impl ExecuteCtxBuilder {
     /// requests.
     pub fn finish(self) -> Result<Arc<ExecuteCtx>, Error> {
         let ExecuteCtxBuilder {
-            module_path,
+            source,
             profiling,
             wasi_modules,
             unknown_import_behavior,
@@ -1225,30 +1277,6 @@ impl ExecuteCtxBuilder {
             .transpose()
             .map_err(anyhow::Error::from)?;
 
-        let input = fs::read(&module_path)?;
-
-        let is_wat = module_path
-            .extension()
-            .map(|str| str == "wat")
-            .unwrap_or(false);
-
-        // When the input wasn't a component, but we're automatically adapting,
-        // apply the component adapter.
-        let is_component = adapt::is_component(&input);
-        let (is_wat, is_component, input) = if !is_component && adapt_components {
-            let input = if is_wat {
-                let text = String::from_utf8(input)
-                    .map_err(|_| anyhow::anyhow!("Failed to parse {}", module_path.display()))?;
-                adapt::adapt_wat(&text)?
-            } else {
-                adapt::adapt_bytes(&input)?
-            };
-
-            (false, true, input)
-        } else {
-            (is_wat, is_component, input)
-        };
-
         let config = &configure_wasmtime(
             wasm_features,
             profiling.native_strategy(),
@@ -1257,61 +1285,93 @@ impl ExecuteCtxBuilder {
             backtrace_details,
             compilation_cache,
         );
-        let engine = Engine::new(config).map_err(anyhow::Error::from)?;
-        let instance_pre = if is_component {
-            let mut linker: component::Linker<ComponentCtx> = component::Linker::new(&engine);
-            compute::link_host_functions(&mut linker)?;
-            let component = if is_wat {
-                Component::from_file(&engine, &module_path).map_err(anyhow::Error::from)?
-            } else {
-                Component::from_binary(&engine, &input).map_err(anyhow::Error::from)?
-            };
 
-            match unknown_import_behavior {
-                UnknownImportBehavior::LinkError => (),
-                UnknownImportBehavior::Trap => linker
-                    .define_unknown_imports_as_traps(&component)
-                    .map_err(anyhow::Error::from)?,
+        // `CodeBuilder` doesn't expose the wasm it was given, and we need the
+        // binary bytes for guest profiling and component adaptation
+        let (input, path) = match source {
+            WasmSource::File(path) => {
+                let bytes = std::fs::read(&path)
+                    .with_context(|| format!("failed to read input file: {}", path.display()))?;
+                (bytes, Some(path))
             }
+            WasmSource::InMemory(bytes, path) => (bytes, path),
+        };
 
-            let instance_pre = linker
-                .instantiate_pre(&component)
-                .map_err(anyhow::Error::from)?;
-            Instance::Component(
-                component,
-                compute::bindings::AdapterServicePre::new(instance_pre)
-                    .map_err(anyhow::Error::from)?,
-            )
+        // Converts text to binary. Binary input is borrowed without copying.
+        let wasm = wat::parse_bytes(&input).map_err(|mut e| {
+            if let Some(path) = &path {
+                e.set_path(path);
+            }
+            anyhow::Error::from(e)
+        })?;
+
+        // When the input wasn't a component, but we're automatically adapting,
+        // apply the component adapter. I'd like to do this after we've
+        // given the wasm to `CodeBuilder`, so that we don't duplicate the
+        // (admittedly very cheap) `is_core_wasm` check, also used by
+        // `CodeBuilder::hint`. Sadly, `CodeBuilder` doesn't provide access to the bytes.
+        let wasm = if adapt_components && wasmparser::Parser::is_core_wasm(&wasm) {
+            Cow::Owned(adapt::adapt_bytes(&wasm)?)
         } else {
-            let mut linker = Linker::new(&engine);
-            link_host_functions(&mut linker, &wasi_modules)?;
-            let module = if is_wat {
-                Module::from_file(&engine, &module_path).map_err(anyhow::Error::from)?
-            } else {
-                Module::from_binary(&engine, &input).map_err(anyhow::Error::from)?
-            };
+            wasm
+        };
 
-            match unknown_import_behavior {
-                UnknownImportBehavior::LinkError => (),
-                UnknownImportBehavior::Trap => linker
-                    .define_unknown_imports_as_traps(&module)
-                    .map_err(anyhow::Error::from)?,
+        let engine = Engine::new(config).map_err(anyhow::Error::from)?;
+        let mut code = wasmtime::CodeBuilder::new(&engine);
+        // we still need `wasm` to provide to `WasmOffsets` later.
+        // Calling `.clone()` would clone the data if the Cow was owned.
+        // the `&*` is a common idiom to dereference then reference
+        // (producing `&[u8]` here). You may also have seen it with mutex guards.
+        code.wasm_binary(&*wasm, path.as_deref())
+            .map_err(anyhow::Error::from)?;
+
+        let instance_pre = match code.hint() {
+            Some(wasmtime::CodeHint::Component) => {
+                let mut linker: component::Linker<ComponentCtx> = component::Linker::new(&engine);
+                compute::link_host_functions(&mut linker)?;
+                let component = code.compile_component().map_err(anyhow::Error::from)?;
+
+                match unknown_import_behavior.component {
+                    UnknownImportBehavior::LinkError => (),
+                    UnknownImportBehavior::Trap => linker
+                        .define_unknown_imports_as_traps(&component)
+                        .map_err(anyhow::Error::from)?,
+                }
+
+                let instance_pre = linker
+                    .instantiate_pre(&component)
+                    .map_err(anyhow::Error::from)?;
+                Instance::Component(
+                    component,
+                    compute::bindings::AdapterServicePre::new(instance_pre)
+                        .map_err(anyhow::Error::from)?,
+                )
             }
+            Some(wasmtime::CodeHint::Module) => {
+                let mut linker = Linker::new(&engine);
+                link_host_functions(&mut linker, &wasi_modules)?;
+                let module = code.compile_module().map_err(anyhow::Error::from)?;
 
-            let instance_pre = linker
-                .instantiate_pre(&module)
-                .map_err(anyhow::Error::from)?;
+                match unknown_import_behavior.module {
+                    UnknownImportBehavior::LinkError => (),
+                    UnknownImportBehavior::Trap => linker
+                        .define_unknown_imports_as_traps(&module)
+                        .map_err(anyhow::Error::from)?,
+                }
 
-            if let Some(pcfg) = guest_profile_config.as_mut() {
-                let wasm = if is_wat {
-                    wat::parse_bytes(&input).map_err(anyhow::Error::from)?
-                } else {
-                    std::borrow::Cow::Borrowed(input.as_slice())
-                };
-                pcfg.wasm_offsets = WasmOffsets::new(&module, &wasm).map(Arc::new);
+                let instance_pre = linker
+                    .instantiate_pre(&module)
+                    .map_err(anyhow::Error::from)?;
+
+                if let Some(pcfg) = guest_profile_config.as_mut() {
+                    pcfg.wasm_offsets = WasmOffsets::new(&module, &wasm).map(Arc::new);
+                }
+
+                Instance::Module(module, instance_pre)
             }
-
-            Instance::Module(module, instance_pre)
+            None => {
+                return Err(Error::FileFormat);
+            }
         };
 
         // Create the epoch-increment thread. Note that the period for epoch
@@ -1356,7 +1416,12 @@ impl ExecuteCtxBuilder {
 
     /// Set the path to the module to run.
     pub fn set_module_path(&mut self, module_path: PathBuf) {
-        self.module_path = module_path;
+        self.source = WasmSource::File(module_path);
+    }
+
+    /// Set the wasm source which will be used as the module to run.
+    pub fn set_wasm_source(&mut self, wasm_source: WasmSource) {
+        self.source = wasm_source;
     }
 
     /// Set how execution of this module should be profiled, if at all.
@@ -1371,7 +1436,16 @@ impl ExecuteCtxBuilder {
 
     /// Set what to do with imports the host does not provide.
     pub fn set_unknown_import_behavior(&mut self, unknown_import_behavior: UnknownImportBehavior) {
-        self.unknown_import_behavior = unknown_import_behavior;
+        self.unknown_import_behavior = unknown_import_behavior.into();
+    }
+
+    /// Set what to do with imports the host does not provide, separately for core wasm modules and components.
+    pub fn set_unknown_import_behaviors(
+        &mut self,
+        module: UnknownImportBehavior,
+        component: UnknownImportBehavior,
+    ) {
+        self.unknown_import_behavior = UnknownImportBehaviorPair { module, component };
     }
 
     /// Set whether to adapt core wasm modules to components before running them.
