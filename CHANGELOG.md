@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow shared CLI options before explicit `serve` and `run` subcommands. ([#358](https://github.com/fastly/Viceroy/issues/358))
+
 - Support loading wasm from bytes and improve import trap behavior ([#797](https://github.com/fastly/Viceroy/pull/797))
 
 - Update to Wasmtime 48.
