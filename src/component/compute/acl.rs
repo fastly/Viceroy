@@ -1,40 +1,33 @@
-use crate::component::bindings::fastly::compute::{acl, http_body, types};
-use crate::linking::{ComponentCtx, SandboxView};
-use std::net::IpAddr;
-use wasmtime::component::Resource;
+use crate::component::trappable::{TrappableAclError, TrappableOpenError};
+use {
+    crate::component::{
+        acl as shared,
+        bindings::fastly::compute::{acl, http_body},
+    },
+    crate::linking::ComponentCtx,
+    wasmtime::component::Resource,
+};
 
-impl acl::Host for ComponentCtx {}
+impl acl::Host for ComponentCtx {
+    fn convert_acl_error(&mut self, err: TrappableAclError) -> wasmtime::Result<acl::AclError> {
+        err.into_guest_error()
+    }
+}
 
 impl acl::HostAcl for ComponentCtx {
-    fn open(&mut self, acl_name: String) -> Result<Resource<acl::Acl>, types::OpenError> {
-        let handle = self
-            .sandbox_mut()
-            .acl_handle_by_name(&acl_name)
-            .ok_or(types::OpenError::NotFound)?;
-        Ok(handle.into())
+    fn open(&mut self, acl_name: String) -> Result<Resource<acl::Acl>, TrappableOpenError> {
+        shared::open(self, acl_name)
     }
 
-    fn lookup(
+    async fn lookup(
         &mut self,
         acl_handle: Resource<acl::Acl>,
         ip_addr: acl::IpAddress,
-    ) -> Result<Option<Resource<http_body::Body>>, acl::AclError> {
-        let acl = self.sandbox().acl_by_handle(acl_handle.into()).unwrap();
-
-        let ip: IpAddr = ip_addr.into();
-
-        match acl.lookup(ip) {
-            Some(entry) => {
-                let body =
-                    serde_json::to_vec_pretty(&entry).map_err(|_| acl::AclError::GenericError)?;
-                let body_handle = self.sandbox_mut().insert_body(body.into());
-                Ok(Some(body_handle.into()))
-            }
-            None => Ok(None),
-        }
+    ) -> Result<Option<Resource<http_body::Body>>, TrappableAclError> {
+        shared::lookup(self, acl_handle, ip_addr).await
     }
 
-    fn drop(&mut self, _acl_handle: Resource<acl::Acl>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, acl_handle: Resource<acl::Acl>) -> wasmtime::Result<()> {
+        shared::drop_acl(self, acl_handle)
     }
 }

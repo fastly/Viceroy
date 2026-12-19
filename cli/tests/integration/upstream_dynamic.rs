@@ -1,11 +1,16 @@
 use {
     crate::{
-        common::{Test, TestResult},
+        common::{Test, TestBody, TestResult, spawn_server},
         viceroy_test,
     },
     hyper::{
         Request, Response, StatusCode,
         header::{self, HeaderValue},
+        service::service_fn,
+    },
+    std::{
+        convert::Infallible,
+        net::{Ipv6Addr, SocketAddr},
     },
 };
 
@@ -64,6 +69,33 @@ viceroy_test!(upstream_sync, |is_component| {
         "Hello, Viceroy!"
     );
 
+    Ok(())
+});
+
+viceroy_test!(ipv6_origin_works, |is_component| {
+    // Bind specifically to IPv6 loopback so success cannot come from IPv4 fallback.
+    let server = spawn_server(SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 0), |_, _| {
+        service_fn(|_req| async {
+            Ok::<_, Infallible>(Response::new(TestBody::full("Hello from IPv6!")))
+        })
+    })?;
+    let origin_addr = server.bound_addr;
+
+    let response = Test::using_fixture("upstream-dynamic.wasm")
+        .adapt_component(is_component)
+        .against(
+            Request::get("/")
+                .header("Dynamic-Backend", origin_addr.to_string())
+                .body("")?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.into_body().read_into_string().await?,
+        "Hello from IPv6!"
+    );
+
+    server.shutdown().await?;
     Ok(())
 });
 

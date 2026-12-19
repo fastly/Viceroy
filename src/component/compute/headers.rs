@@ -1,5 +1,4 @@
 use crate::component::bindings::fastly::compute::types;
-use crate::error::Error;
 use http::{HeaderMap, HeaderName};
 use std::cmp::min;
 
@@ -125,7 +124,7 @@ pub fn get_values(
     cursor: u32,
 ) -> Result<(Vec<u8>, Option<u32>), types::Error> {
     if name.len() > MAX_HEADER_NAME_LEN {
-        return Err(Error::InvalidArgument.into());
+        return Err(types::Error::InvalidArgument);
     }
 
     let values = headers.get_all(HeaderName::try_from(name)?);

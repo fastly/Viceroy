@@ -355,6 +355,9 @@ interface log {
     /// events.
     open: static func(name: string) -> result<endpoint, open-error>;
 
+    /// Returns a new owned handle to the same endpoint.
+    clone: func() -> endpoint;
+
     /// Writes a data to the given endpoint.
     ///
     /// Each call to `write` with a non-empty message produces a single log event.
@@ -966,7 +969,12 @@ interface http-req {
   }
 
   /// Extensibility for `cache-override-details`
-  resource extra-cache-override-details {}
+  resource extra-cache-override-details {
+    new: static func() -> extra-cache-override-details;
+    /// Set an upper bound on the amount of time that can be spent waiting for a cache lookup,
+    /// including waiting for a request collapse leader to return a result.
+    set-lookup-timeout: func(timeout-ms: u32);
+  }
 
   /// TLS client certificate verified result from downstream.
   enum client-cert-verify-result {
@@ -1242,12 +1250,29 @@ interface http-resp {
     /// Sets the HTTP status code of the response.
     set-status: func(status: http-status) -> result<_, error>;
 
+    /// Gets the response's HTTP reason phrase as raw bytes.
+    ///
+    /// The reason phrase is the text following the status code on an HTTP/1 status
+    /// line. This returns the reason phrase currently associated with the response,
+    /// which could be received from a backend, retrieved from cache, or created by the
+    /// guest. Per RFC 9112 it may contain obs-text, so it is returned as raw bytes and
+    /// is not guaranteed to be valid UTF-8. It is written into a buffer of `max-len`
+    /// bytes; if it does not fit, the call fails with the required length so the caller
+    /// can retry. The returned bytes are empty when the response has no reason phrase.
+    get-reason-phrase: func(max-len: u64) -> result<list<u8>, error>;
+
     /// Sets how the framing headers `Content-Length` and `Transfer-Encoding` will be determined
     /// when sending this response.
     set-framing-headers-mode: func(mode: framing-headers-mode) -> result<_, error>;
 
     /// Adjust the response's connection reuse mode.
     set-http-keepalive-mode: func(mode: keepalive-mode) -> result<_, error>;
+
+    /// Set a transport congestion window size hint for sending this response.
+    set-transport-cwnd-hint: func(cwnd: u32) -> result<_, error>;
+
+    /// Set a transport congestion control algorithm hint for sending this response.
+    set-transport-cc-algo-hint: func(algorithm: string) -> result<_, error>;
 
     /// Gets the destination IP address used for this response, if known.
     get-remote-ip-addr: func() -> option<ip-address>;
@@ -1920,7 +1945,7 @@ interface backend {
     ///
     /// For more information, see [the Fastly documentation on override hosts].
     ///
-    /// [the Fastly documentation on override hosts]: https://docs.fastly.com/en/guides/specifying-an-override-host>
+    /// [the Fastly documentation on override hosts]: https://docs.fastly.com/en/guides/specifying-an-override-host
     override-host: func(value: string);
 
     /// Sets the connection timeout, in milliseconds, for this backend.
@@ -2149,6 +2174,9 @@ interface backend {
       /// Attempts to open the named static backend.
       open: static func(name: string) -> result<backend, open-error>;
 
+      /// Returns a new owned handle to the same backend.
+      clone: func() -> backend;
+
       /// Returns the name of this backend.
       get-name: func() -> string;
 
@@ -2313,6 +2341,8 @@ interface purge {
   /// A surrogate key can be a max of 1024 characters.
   /// A surrogate key must contain only printable ASCII characters (those between `0x21` and `0x7E`,
   /// inclusive).
+  ///
+  /// Despite the name, the `surrogate-keys` argument only holds one key.
   purge-surrogate-key: func(
     surrogate-keys: string,
     purge-options: purge-options,
@@ -2323,6 +2353,8 @@ interface purge {
   /// This is similar to `purge-surrogate-key`, but on success, returns a
   /// [JSON purge response] containing an ASCII alphanumeric string identifying
   /// a purging.
+  ///
+  /// Despite the name, the `surrogate-keys` argument only holds one key.
   ///
   /// [JSON purge response]: https://developer.fastly.com/reference/api/purging/#purge-tag
   purge-surrogate-key-verbose: func(
@@ -2624,7 +2656,10 @@ interface cache {
   ) -> result<body, error>;
 
   /// Continues the lookup transaction from which the given busy handle was returned,
-  /// waiting for the leader transaction if request collapsed, and returns a cache handle.
+  /// as a cache handle instead of a busy handle.
+  ///
+  /// Note that cache handles also proceed asynchronously; the returned cache handle may not be ready
+  /// to read.
   await-entry: func(
     handle: pending-entry,
   ) -> result<entry, error>;
@@ -3203,11 +3238,20 @@ interface http-incoming {
 
 /// Features for interacting with the Compute runtime.
 interface compute-runtime {
+  use types.{error};
+
   /// A timestamp in milliseconds.
   type vcpu-ms = u64;
   /// An amount of memory in mebibytes (2^20 bytes).
   type memory-mib = u32;
 
+  resource products {
+    /// Returns the products enabled for this service.
+    new: static func() -> products;
+    has-domain-inspector: func() -> result<bool, error>;
+    has-image-optimizer: func() -> result<bool, error>;
+    has-origin-inspector: func() -> result<bool, error>;
+  }
 
   /// Gets the amount of vCPU time that has passed since this sandbox was started, in
   /// milliseconds.

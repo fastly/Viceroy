@@ -122,6 +122,46 @@ fn test_a_handler_with_fastly_types() {
 
 The reason that `cargo-nextest` is needed rather than just `cargo test` is to allow tests to keep executing if any other test fails. There is no way to recover from a panic in wasm, so test execution would halt as soon as the first test failure occurs. Because of this, we need each test to be executed in its own wasm instance and have the results aggregated to report overall success/failure. cargo-nextest [handles that orchestration for us](https://nexte.st/book/how-it-works.html#the-nextest-model).
 
+To avoid repeated compilation of the same wasm fixture, pass `--compilation-cache-dir` to Viceroy,
+so that native code from prior runs can be reused.
+```toml
+[target.wasm32-wasip1]
+runner = "viceroy run -C fastly.toml --compilation-cache-dir target/viceroy-compilation-cache -- "
+```
+
+## Debugging guests with LLDB
+
+Viceroy can serve the GDB remote protocol so that a guest can be debugged at the
+Wasm level with LLDB, with breakpoints, single-stepping, and source-level
+variables, the same way as [`wasmtime run -g`][guest-debugging]:
+
+1. Build the guest with debug info (for example, a debug `cargo build`, or
+   TinyGo's default build).
+2. Run it under the gdbstub:
+
+   ```
+   viceroy serve --gdbstub 1234 bin/main.wasm
+   ```
+
+   Each guest execution starts paused, waiting for a debugger. For `serve`,
+   that means each request: send one, and the debugger starts listening for
+   it. Requests are handled one at a time. `viceroy run --gdbstub 1234` works
+   the same way for a single run.
+3. Connect with a Wasm-enabled LLDB, such as the one in [wasi-sdk]:
+
+   ```
+   lldb
+   (lldb) process connect --plugin wasm connect://127.0.0.1:1234
+   (lldb) b main.go:14
+   (lldb) continue
+   ```
+
+Debugging instruments the compiled guest, so it runs slower, and it cannot be
+combined with guest profiling.
+
+[guest-debugging]: https://docs.wasmtime.dev/examples-debugging-guest.html
+[wasi-sdk]: https://github.com/WebAssembly/wasi-sdk/
+
 ## Documentation
 
 Since the Fastly CLI uses Viceroy under the hood, the two share documentation for

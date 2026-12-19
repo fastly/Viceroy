@@ -340,6 +340,48 @@ pub mod fastly_compute_runtime {
         }
         FastlyStatus::OK
     }
+
+    #[export_name = "fastly_compute_runtime#has_domain_inspector"]
+    pub fn has_domain_inspector(value_out: *mut u32) -> FastlyStatus {
+        let products = crate::bindings::fastly::compute::compute_runtime::Products::new();
+        match products.has_domain_inspector() {
+            Ok(res) => {
+                unsafe {
+                    *main_ptr!(value_out) = u32::from(res);
+                }
+                FastlyStatus::OK
+            }
+            Err(e) => e.into(),
+        }
+    }
+
+    #[export_name = "fastly_compute_runtime#has_image_optimizer"]
+    pub fn has_image_optimizer(value_out: *mut u32) -> FastlyStatus {
+        let products = crate::bindings::fastly::compute::compute_runtime::Products::new();
+        match products.has_image_optimizer() {
+            Ok(res) => {
+                unsafe {
+                    *main_ptr!(value_out) = u32::from(res);
+                }
+                FastlyStatus::OK
+            }
+            Err(e) => e.into(),
+        }
+    }
+
+    #[export_name = "fastly_compute_runtime#has_origin_inspector"]
+    pub fn has_origin_inspector(value_out: *mut u32) -> FastlyStatus {
+        let products = crate::bindings::fastly::compute::compute_runtime::Products::new();
+        match products.has_origin_inspector() {
+            Ok(res) => {
+                unsafe {
+                    *main_ptr!(value_out) = u32::from(res);
+                }
+                FastlyStatus::OK
+            }
+            Err(e) => e.into(),
+        }
+    }
 }
 
 pub mod fastly_http_body {
@@ -1535,6 +1577,27 @@ pub mod fastly_http_req {
         H2Error,
     }
 
+    bitflags::bitflags! {
+        #[derive(Default)]
+        #[repr(transparent)]
+        pub struct CacheOverrideTag : u32 {
+            const PASS = 1 << 0;
+            const TTL = 1 << 1;
+            const STALE_WHILE_REVALIDATE = 1 << 2;
+            const PCI = 1 << 3;
+        }
+
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct CacheOverride {
+        pub ttl: u32,
+        pub stale_while_revalidate: u32,
+        pub surrogate_keys: *const u8,
+        pub surrogate_keys_len: u32,
+    }
+
     #[repr(C)]
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct SendErrorDetail {
@@ -1548,22 +1611,24 @@ pub mod fastly_http_req {
     }
 
     /// Convert from witx ABI values to a `CacheOverride`.
-    impl From<(u32, u32, u32, Option<ManuallyDrop<Vec<u8>>>)>
+    impl From<(CacheOverrideTag, u32, u32, Option<ManuallyDrop<Vec<u8>>>)>
         for fastly::compute::http_req::CacheOverride<'_>
     {
-        fn from((tag, ttl, swr, sk): (u32, u32, u32, Option<ManuallyDrop<Vec<u8>>>)) -> Self {
-            let flag_present = |n: u32| tag & (1 << n) != 0;
-
-            if flag_present(0) {
+        fn from(
+            (tag, ttl, swr, sk): (CacheOverrideTag, u32, u32, Option<ManuallyDrop<Vec<u8>>>),
+        ) -> Self {
+            if tag.contains(CacheOverrideTag::PASS) {
                 fastly::compute::http_req::CacheOverride::Pass
-            } else if tag == 0 {
+            } else if tag.is_empty() {
                 fastly::compute::http_req::CacheOverride::None
             } else {
                 fastly::compute::http_req::CacheOverride::Override(
                     fastly::compute::http_req::CacheOverrideDetails {
-                        ttl: flag_present(1).then_some(ttl),
-                        stale_while_revalidate: flag_present(2).then_some(swr),
-                        pci: flag_present(3),
+                        ttl: tag.contains(CacheOverrideTag::TTL).then_some(ttl),
+                        stale_while_revalidate: tag
+                            .contains(CacheOverrideTag::STALE_WHILE_REVALIDATE)
+                            .then_some(swr),
+                        pci: tag.contains(CacheOverrideTag::PCI),
                         surrogate_key: sk.map(ManuallyDrop::into_inner),
                         extra: None,
                     },
@@ -1779,7 +1844,7 @@ pub mod fastly_http_req {
     #[export_name = "fastly_http_req#cache_override_set"]
     pub fn cache_override_set(
         req_handle: RequestHandle,
-        tag: u32,
+        tag: CacheOverrideTag,
         ttl: u32,
         swr: u32,
     ) -> FastlyStatus {
@@ -1793,7 +1858,7 @@ pub mod fastly_http_req {
     #[export_name = "fastly_http_req#cache_override_v2_set"]
     pub fn cache_override_v2_set(
         req_handle: RequestHandle,
-        tag: u32,
+        tag: CacheOverrideTag,
         ttl: u32,
         swr: u32,
         sk: *const u8,
@@ -1808,6 +1873,27 @@ pub mod fastly_http_req {
         )));
         let req_handle = ManuallyDrop::new(unsafe { http_req::Request::from_handle(req_handle) });
         convert_result(req_handle.set_cache_override(&tag))
+    }
+
+    #[export_name = "fastly_http_req#cache_override_v3_set"]
+    pub fn cache_override_v3_set(
+        req_handle: RequestHandle,
+        tag: CacheOverrideTag,
+        cache_override: *const CacheOverride,
+    ) -> FastlyStatus {
+        let cache_override = unsafe { &*main_ptr!(cache_override) };
+        let sk = make_vec!(
+            unsafe_main_ptr!((cache_override).surrogate_keys),
+            cache_override.surrogate_keys_len
+        );
+        let wit_override = ManuallyDrop::new(fastly::compute::http_req::CacheOverride::from((
+            tag,
+            cache_override.ttl,
+            cache_override.stale_while_revalidate,
+            Some(sk),
+        )));
+        let req_handle = ManuallyDrop::new(unsafe { http_req::Request::from_handle(req_handle) });
+        convert_result(req_handle.set_cache_override(&wit_override))
     }
 
     #[export_name = "fastly_http_req#framing_headers_mode_set"]
@@ -3151,6 +3237,26 @@ pub mod fastly_http_resp {
         convert_result(resp_handle.set_status(status))
     }
 
+    #[export_name = "fastly_http_resp#reason_phrase_get"]
+    pub fn reason_phrase_get(
+        resp_handle: ResponseHandle,
+        reason_phrase_out: *mut u8,
+        reason_phrase_max_len: usize,
+        nwritten: *mut usize,
+    ) -> FastlyStatus {
+        let resp_handle =
+            ManuallyDrop::new(unsafe { http_resp::Response::from_handle(resp_handle) });
+        alloc_result!(
+            unsafe_main_ptr!(reason_phrase_out),
+            reason_phrase_max_len,
+            main_ptr!(nwritten),
+            {
+                resp_handle
+                    .get_reason_phrase(u64::try_from(reason_phrase_max_len).trapping_unwrap())
+            }
+        )
+    }
+
     #[export_name = "fastly_http_resp#version_get"]
     pub fn version_get(resp_handle: ResponseHandle, version: *mut u32) -> FastlyStatus {
         let resp_handle =
@@ -3212,6 +3318,25 @@ pub mod fastly_http_resp {
             ManuallyDrop::new(unsafe { http_resp::Response::from_handle(resp_handle) });
 
         convert_result(resp_handle.set_http_keepalive_mode(mode))
+    }
+
+    #[export_name = "fastly_http_resp#transport_cwnd_hint_set"]
+    pub fn transport_cwnd_hint_set(resp_handle: ResponseHandle, cwnd: u32) -> FastlyStatus {
+        let resp_handle =
+            ManuallyDrop::new(unsafe { http_resp::Response::from_handle(resp_handle) });
+        convert_result(resp_handle.set_transport_cwnd_hint(cwnd))
+    }
+
+    #[export_name = "fastly_http_resp#transport_cc_algo_hint_set"]
+    pub fn transport_cc_algo_hint_set(
+        resp_handle: ResponseHandle,
+        algorithm: *const u8,
+        algorithm_len: usize,
+    ) -> FastlyStatus {
+        let algorithm = crate::make_str!(unsafe_main_ptr!(algorithm), algorithm_len);
+        let resp_handle =
+            ManuallyDrop::new(unsafe { http_resp::Response::from_handle(resp_handle) });
+        convert_result(resp_handle.set_transport_cc_algo_hint(algorithm))
     }
 
     #[export_name = "fastly_http_resp#close"]

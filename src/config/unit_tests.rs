@@ -126,7 +126,7 @@ fn fastly_toml_files_with_simple_dictionary_configurations_can_be_read() {
                     file='{}'
                     format = "json"
     "#,
-        &file_path.to_str().unwrap()
+        file_path.to_str().unwrap()
     ))
     .expect("can read toml data containing local dictionary configurations");
 
@@ -165,7 +165,7 @@ fn fastly_toml_files_with_simple_config_store_configurations_can_be_read() {
                     file='{}'
                     format = "json"
     "#,
-        &file_path.to_str().unwrap()
+        file_path.to_str().unwrap()
     ))
     .expect("can read toml data containing local dictionary configurations");
 

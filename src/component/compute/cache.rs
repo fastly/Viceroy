@@ -1,135 +1,37 @@
+//! `fastly:compute/cache`: adapters over [`crate::component::cache`], and the P2-only hostcalls.
+
+pub use crate::component::cache::{
+    ExtraGetBodyOptions, ExtraLookupOptions, ExtraReplaceOptions, ExtraWriteOptions,
+};
+use crate::component::trappable::TrappableError;
+
 use {
-    crate::component::bindings::fastly::compute::{cache as api, http_body, types},
+    crate::component::{
+        bindings::fastly::compute::{cache as api, http_body},
+        cache::{self as shared, get_key, load_request_headers, load_write_options},
+    },
     crate::{
         body::Body,
-        cache::{self, CacheKey, SurrogateKeySet, VaryRule, WriteOptions},
+        cache::CacheKey,
         error::Error,
         linking::{ComponentCtx, SandboxView},
-        sandbox::{PeekableTask, PendingCacheTask, Sandbox},
+        sandbox::{PeekableTask, PendingCacheTask},
         wiggle_abi::types::{AsyncItemHandle, CacheBusyHandle, CacheHandle},
     },
-    bytes::Bytes,
-    http::HeaderMap,
-    std::{sync::Arc, time::Duration},
+    std::sync::Arc,
     wasmtime::component::Resource,
 };
-
-// Utility for remapping the errors.
-fn get_key(key: Vec<u8>) -> Result<CacheKey, types::Error> {
-    key.try_into()
-        .map_err(|_| types::Error::BufferLen(CacheKey::MAX_LENGTH as u64))
-}
-
-fn load_write_options(options: &api::WriteOptions) -> Result<WriteOptions, Error> {
-    // Headers must be handled before load_write_options:
-    assert!(
-        options.request_headers.is_none(),
-        "Viceroy bug! headers must be handled before load_write_options"
-    );
-
-    let max_age = Duration::from_nanos(options.max_age_ns);
-
-    let initial_age = if let Some(initial_age_ns) = options.initial_age_ns {
-        Duration::from_nanos(initial_age_ns)
-    } else {
-        Duration::ZERO
-    };
-
-    let stale_while_revalidate =
-        if let Some(stale_while_revalidate_ns) = options.stale_while_revalidate_ns {
-            Duration::from_nanos(stale_while_revalidate_ns)
-        } else {
-            Duration::ZERO
-        };
-
-    let vary_rule = if let Some(vary_rule) = &options.vary_rule {
-        vary_rule.parse()?
-    } else {
-        VaryRule::default()
-    };
-
-    let user_metadata = if let Some(user_metadata) = &options.user_metadata {
-        Bytes::copy_from_slice(user_metadata)
-    } else {
-        Bytes::new()
-    };
-
-    let length = options.length;
-    let sensitive_data = options.sensitive_data;
-
-    let edge_max_age = if let Some(edge_max_age_ns) = options.edge_max_age_ns {
-        Duration::from_nanos(edge_max_age_ns)
-    } else {
-        max_age
-    };
-    if edge_max_age > max_age {
-        tracing::error!(
-            "deliver node max age {} must be less than TTL {}",
-            edge_max_age.as_secs(),
-            max_age.as_secs()
-        );
-        return Err(Error::InvalidArgument);
-    }
-
-    let surrogate_keys = if let Some(surrogate_keys) = &options.surrogate_keys {
-        surrogate_keys.as_bytes().try_into()?
-    } else {
-        SurrogateKeySet::default()
-    };
-
-    Ok(WriteOptions {
-        max_age,
-        initial_age,
-        stale_while_revalidate,
-        vary_rule,
-        user_metadata,
-        length,
-        sensitive_data,
-        surrogate_keys,
-        edge_max_age,
-    })
-}
-
-struct LookupOptions {
-    headers: HeaderMap,
-    always_use_requested_range: bool,
-}
-
-fn load_lookup_options(
-    sandbox: &Sandbox,
-    options: api::LookupOptions,
-) -> Result<LookupOptions, Error> {
-    let headers = if let Some(request_headers) = options.request_headers {
-        let handle = request_headers;
-        let parts = sandbox.request_parts(handle.into())?;
-        parts.headers.clone()
-    } else {
-        HeaderMap::default()
-    };
-
-    let always_use_requested_range = options.always_use_requested_range;
-
-    Ok(LookupOptions {
-        headers,
-        always_use_requested_range,
-    })
-}
 
 impl api::Host for ComponentCtx {
     async fn insert(
         &mut self,
         key: Vec<u8>,
         mut options: api::WriteOptions,
-    ) -> Result<Resource<api::Body>, types::Error> {
+    ) -> Result<Resource<api::Body>, TrappableError> {
         let key: CacheKey = get_key(key)?;
         let cache = Arc::clone(self.sandbox().cache());
 
-        let request_headers = if let Some(handle) = options.request_headers.take() {
-            let parts = self.sandbox().request_parts(handle.into())?;
-            parts.headers.clone()
-        } else {
-            HeaderMap::default()
-        };
+        let request_headers = load_request_headers(self, options.request_headers.take())?;
         let options = load_write_options(&options)?;
 
         let handle = self.sandbox_mut().insert_body(Body::empty());
@@ -144,7 +46,7 @@ impl api::Host for ComponentCtx {
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
         _options: api::WriteOptions,
-    ) -> Result<Resource<api::Body>, types::Error> {
+    ) -> Result<Resource<api::Body>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -154,12 +56,13 @@ impl api::Host for ComponentCtx {
     async fn await_entry(
         &mut self,
         handle: Resource<api::PendingEntry>,
-    ) -> Result<Resource<api::Entry>, types::Error> {
+    ) -> Result<Resource<api::Entry>, TrappableError> {
         let handle = CacheBusyHandle::from(handle).into();
         // Swap out for a distinct handle, so we don't hit a repeated `close`+`close_busy`:
-        let entry = self.sandbox_mut().cache_entry_mut(handle).await?;
+        let mut entry = self.sandbox_mut().cache_entry_mut(handle).await?;
         let mut other_entry = entry.stub();
-        std::mem::swap(entry, &mut other_entry);
+        std::mem::swap(&mut *entry, &mut other_entry);
+        drop(entry);
         let task = PeekableTask::spawn(Box::pin(async move { Ok(other_entry) })).await;
         let h: CacheHandle = self
             .sandbox_mut()
@@ -171,27 +74,21 @@ impl api::Host for ComponentCtx {
     fn close_pending_entry(
         &mut self,
         handle: Resource<api::PendingEntry>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         let handle = CacheBusyHandle::from(handle).into();
         // Don't wait for the transaction to complete; drop the future to cancel.
         let _ = self.sandbox_mut().take_cache_entry(handle)?;
         Ok(())
     }
 
-    async fn close_entry(&mut self, handle: Resource<api::Entry>) -> Result<(), types::Error> {
-        let _ = self
-            .sandbox_mut()
-            .take_cache_entry(handle.into())?
-            .task()
-            .recv()
-            .await?;
-        Ok(())
+    async fn close_entry(&mut self, handle: Resource<api::Entry>) -> Result<(), TrappableError> {
+        shared::close_entry(self, handle).await
     }
 
     async fn close_replace_entry(
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
-    ) -> Result<(), types::Error> {
+    ) -> Result<(), TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -204,18 +101,14 @@ impl api::HostReplaceEntry for ComponentCtx {
         &mut self,
         key: Vec<u8>,
         _options: api::ReplaceOptions,
-    ) -> Result<Resource<api::ReplaceEntry>, types::Error> {
-        let _key: CacheKey = get_key(key)?;
-        Err(Error::Unsupported {
-            msg: "Cache API primitives not yet supported",
-        }
-        .into())
+    ) -> Result<Resource<api::ReplaceEntry>, TrappableError> {
+        shared::replace(key)
     }
 
     async fn get_age_ns(
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
-    ) -> Result<Option<api::DurationNs>, types::Error> {
+    ) -> Result<Option<api::DurationNs>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -226,7 +119,7 @@ impl api::HostReplaceEntry for ComponentCtx {
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
         _options: api::GetBodyOptions,
-    ) -> Result<Option<Resource<http_body::Body>>, types::Error> {
+    ) -> Result<Option<Resource<http_body::Body>>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -236,7 +129,7 @@ impl api::HostReplaceEntry for ComponentCtx {
     async fn get_hits(
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
-    ) -> Result<Option<u64>, types::Error> {
+    ) -> Result<Option<u64>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -246,7 +139,7 @@ impl api::HostReplaceEntry for ComponentCtx {
     async fn get_length(
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
-    ) -> Result<Option<u64>, types::Error> {
+    ) -> Result<Option<u64>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -256,7 +149,7 @@ impl api::HostReplaceEntry for ComponentCtx {
     async fn get_max_age_ns(
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
-    ) -> Result<Option<api::DurationNs>, types::Error> {
+    ) -> Result<Option<api::DurationNs>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -266,7 +159,7 @@ impl api::HostReplaceEntry for ComponentCtx {
     async fn get_stale_while_revalidate_ns(
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
-    ) -> Result<Option<api::DurationNs>, types::Error> {
+    ) -> Result<Option<api::DurationNs>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -276,7 +169,7 @@ impl api::HostReplaceEntry for ComponentCtx {
     async fn get_state(
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
-    ) -> Result<Option<api::LookupState>, types::Error> {
+    ) -> Result<Option<api::LookupState>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -287,15 +180,15 @@ impl api::HostReplaceEntry for ComponentCtx {
         &mut self,
         _handle: Resource<api::ReplaceEntry>,
         _max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
         .into())
     }
 
-    fn drop(&mut self, _entry: Resource<api::ReplaceEntry>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, entry: Resource<api::ReplaceEntry>) -> wasmtime::Result<()> {
+        shared::drop_replace_entry(self, entry)
     }
 
     fn step(
@@ -314,82 +207,23 @@ impl api::HostEntry for ComponentCtx {
         &mut self,
         key: Vec<u8>,
         options: api::LookupOptions,
-    ) -> Result<Resource<api::Entry>, types::Error> {
-        let LookupOptions {
-            headers,
-            always_use_requested_range,
-        } = load_lookup_options(self.sandbox(), options)?;
-
-        let key: CacheKey = get_key(key)?;
-        let cache = Arc::clone(self.sandbox().cache());
-
-        let task = PeekableTask::spawn(Box::pin(async move {
-            Ok(cache
-                .lookup(&key, &headers)
-                .await
-                .with_always_use_requested_range(always_use_requested_range))
-        }))
-        .await;
-        let task = PendingCacheTask::new(task);
-        let handle: CacheHandle = self.sandbox_mut().insert_cache_op(task).into();
-        Ok(handle.into())
+    ) -> Result<Resource<api::Entry>, TrappableError> {
+        shared::lookup(self, key, options.into()).await
     }
 
     async fn get_body(
         &mut self,
         handle: Resource<api::Entry>,
         options: api::GetBodyOptions,
-    ) -> Result<Resource<http_body::Body>, types::Error> {
-        let handle = handle.into();
-
-        let from = options.from;
-        let to = options.to;
-
-        // We wind up re-borrowing `found` and `self.sandbox` several times here, to avoid
-        // borrowing the both of them at once.
-        // (It possible that inserting a body would change the address of Found, by re-shuffling
-        // the AsyncItems table; we have to live by borrowck's rules.)
-        //
-        // We have an exclusive borrow self.sandbox_mut() for the lifetime of this call,
-        // so even though we're re-borrowing/repeating lookups, we know we won't run into TOCTOU.
-
-        let entry = self.sandbox_mut().cache_entry(handle).await?;
-
-        // Preemptively (optimistically) start a read. Don't worry, the Drop impl for Body will
-        // clean up the copying task.
-        // We have to do this to allow `found`'s lifetime to end before self.sandbox().body, which
-        // has to re-borrow self.self.sandbox().
-        let body = entry.body(from, to).await?;
-        let found = entry
-            .found()
-            .ok_or(Error::CacheError(crate::cache::Error::Missing))?;
-
-        if let Some(prev_handle) = found.last_body_handle {
-            // Check if they're still reading the previous handle.
-            if self.sandbox().body(prev_handle).is_ok() {
-                return Err(Error::CacheError(cache::Error::HandleBodyUsed).into());
-            }
-        };
-
-        let body_handle = self.sandbox_mut().insert_body(body);
-
-        // Finalize by committing the handle as "the last read".
-        // We have to borrow `found` again, this time as mutable.
-        self.sandbox_mut()
-            .cache_entry_mut(handle)
-            .await?
-            .found_mut()
-            .unwrap()
-            .last_body_handle = Some(body_handle);
-
-        Ok(body_handle.into())
+    ) -> Result<Resource<http_body::Body>, TrappableError> {
+        shared::get_body(self, handle, options).await
     }
 
     async fn transaction_lookup(
         &mut self,
         key: Vec<u8>,
         options: api::LookupOptions,
-    ) -> Result<Resource<api::Entry>, types::Error> {
+    ) -> Result<Resource<api::Entry>, TrappableError> {
         let h = self.transaction_lookup_async(key, options).await?;
         api::Host::await_entry(self, h).await
     }
@@ -398,36 +232,8 @@ impl api::HostEntry for ComponentCtx {
         &mut self,
         key: Vec<u8>,
         options: api::LookupOptions,
-    ) -> Result<Resource<api::PendingEntry>, types::Error> {
-        let LookupOptions {
-            headers,
-            always_use_requested_range,
-        } = load_lookup_options(self.sandbox(), options)?;
-
-        let key: CacheKey = get_key(key)?;
-        let cache = Arc::clone(self.sandbox().cache());
-
-        // Look up once, joining the transaction only if obligated:
-        let e = cache
-            .transaction_lookup(&key, &headers, false)
-            .await
-            .with_always_use_requested_range(always_use_requested_range);
-        let ready = e.found().is_some() || e.go_get().is_some();
-        // If we already got _something_, we can provide an already-complete PeekableTask.
-        // Otherwise we need to spawn it and let it block in the background.
-        let task = if ready {
-            PeekableTask::complete(e)
-        } else {
-            PeekableTask::spawn(Box::pin(async move {
-                Ok(cache
-                    .transaction_lookup(&key, &headers, true)
-                    .await
-                    .with_always_use_requested_range(always_use_requested_range))
-            }))
-            .await
-        };
-
-        let task = PendingCacheTask::new(task);
+    ) -> Result<Resource<api::PendingEntry>, TrappableError> {
+        let task = shared::transaction_lookup_task(self, key, options.into()).await?;
         let handle: CacheBusyHandle = self.sandbox_mut().insert_cache_op(task).into();
         Ok(handle.into())
     }
@@ -436,7 +242,7 @@ impl api::HostEntry for ComponentCtx {
         &mut self,
         handle: Resource<api::Entry>,
         options: api::WriteOptions,
-    ) -> Result<Resource<http_body::Body>, types::Error> {
+    ) -> Result<Resource<http_body::Body>, TrappableError> {
         let (body, cache_handle) = self
             .transaction_insert_and_stream_back(handle, options)
             .await?;
@@ -449,7 +255,7 @@ impl api::HostEntry for ComponentCtx {
         &mut self,
         handle: Resource<api::Entry>,
         options: api::WriteOptions,
-    ) -> Result<(Resource<http_body::Body>, Resource<api::Entry>), types::Error> {
+    ) -> Result<(Resource<http_body::Body>, Resource<api::Entry>), TrappableError> {
         // No request headers here; request headers come from the original lookup.
         if options.request_headers.is_some() {
             return Err(Error::InvalidArgument.into());
@@ -478,104 +284,50 @@ impl api::HostEntry for ComponentCtx {
         &mut self,
         handle: Resource<api::Entry>,
         options: api::WriteOptions,
-    ) -> Result<(), types::Error> {
-        // No request headers here; request headers come from the original lookup.
-        if options.request_headers.is_some() {
-            return Err(Error::InvalidArgument.into());
-        }
-        let options = load_write_options(&options)?;
-
-        let entry = self.sandbox_mut().cache_entry_mut(handle.into()).await?;
-        // The path here is:
-        // InvalidCacheHandle -> FastlyStatus::BADF -> (ABI boundary) ->
-        // CacheError::InvalidOperation
-        entry.update(options).await?;
-        Ok(())
+    ) -> Result<(), TrappableError> {
+        shared::transaction_update(self, handle, options.into()).await
     }
 
     async fn transaction_cancel(
         &mut self,
         handle: Resource<api::Entry>,
-    ) -> Result<(), types::Error> {
-        let entry = self.sandbox_mut().cache_entry_mut(handle.into()).await?;
-        if entry.cancel() {
-            Ok(())
-        } else {
-            Err(Error::CacheError(cache::Error::CannotWrite).into())
-        }
+    ) -> Result<(), TrappableError> {
+        shared::transaction_cancel(self, handle).await
     }
 
     async fn get_state(
         &mut self,
         handle: Resource<api::Entry>,
-    ) -> Result<api::LookupState, types::Error> {
-        let entry = self.sandbox_mut().cache_entry_mut(handle.into()).await?;
-
-        let mut state = api::LookupState::empty();
-        if let Some(found) = entry.found() {
-            // At the moment, Compute only returns FOUND if the object is fresh.
-            // We adopt the same behavior here, as SDKs (including old SDK versions) do not check
-            // the USABLE bit.
-            if found.meta().is_usable() {
-                state |= api::LookupState::USABLE;
-                state |= api::LookupState::FOUND;
-
-                if !found.meta().is_fresh() {
-                    state |= api::LookupState::STALE;
-                }
-            }
-        }
-        if entry.go_get().is_some() {
-            state |= api::LookupState::MUST_INSERT_OR_UPDATE
-        }
-
-        Ok(state)
+    ) -> Result<api::LookupState, TrappableError> {
+        shared::get_state(self, handle).await
     }
 
     async fn get_user_metadata(
         &mut self,
         handle: Resource<api::Entry>,
         max_len: u64,
-    ) -> Result<Option<Vec<u8>>, types::Error> {
-        let entry = self.sandbox_mut().cache_entry(handle.into()).await?;
-
-        let md_bytes = entry
-            .found()
-            .map(|found| found.meta().user_metadata())
-            .ok_or(crate::Error::CacheError(crate::cache::Error::Missing))?;
-        let len = md_bytes.len() as u64;
-        if len > max_len {
-            return Err(types::Error::BufferLen(len));
-        }
-        Ok(Some(md_bytes.into()))
+    ) -> Result<Option<Vec<u8>>, TrappableError> {
+        shared::get_user_metadata(self, handle, max_len).await
     }
 
     async fn get_length(
         &mut self,
         handle: Resource<api::Entry>,
-    ) -> Result<Option<u64>, types::Error> {
-        let Some(found) = self.sandbox_mut().cache_entry(handle.into()).await?.found() else {
-            return Ok(None);
-        };
-        Ok(found.length())
+    ) -> Result<Option<u64>, TrappableError> {
+        shared::get_length(self, handle).await
     }
 
     async fn get_max_age_ns(
         &mut self,
         handle: Resource<api::Entry>,
-    ) -> Result<Option<u64>, types::Error> {
-        let entry = self.sandbox_mut().cache_entry_mut(handle.into()).await?;
-        if let Some(found) = entry.found() {
-            Ok(Some(found.meta().max_age().as_nanos().try_into().unwrap()))
-        } else {
-            Ok(None)
-        }
+    ) -> Result<Option<u64>, TrappableError> {
+        shared::get_max_age_ns(self, handle).await
     }
 
     async fn get_stale_while_revalidate_ns(
         &mut self,
         _handle: Resource<api::Entry>,
-    ) -> Result<Option<u64>, types::Error> {
+    ) -> Result<Option<u64>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
@@ -585,27 +337,22 @@ impl api::HostEntry for ComponentCtx {
     async fn get_age_ns(
         &mut self,
         handle: Resource<api::Entry>,
-    ) -> Result<Option<u64>, types::Error> {
-        let entry = self.sandbox_mut().cache_entry_mut(handle.into()).await?;
-        if let Some(found) = entry.found() {
-            Ok(Some(found.meta().age().as_nanos().try_into().unwrap()))
-        } else {
-            Ok(None)
-        }
+    ) -> Result<Option<u64>, TrappableError> {
+        shared::get_age_ns(self, handle).await
     }
 
     async fn get_hits(
         &mut self,
         _handle: Resource<api::Entry>,
-    ) -> Result<Option<u64>, types::Error> {
+    ) -> Result<Option<u64>, TrappableError> {
         Err(Error::Unsupported {
             msg: "Cache API primitives not yet supported",
         }
         .into())
     }
 
-    fn drop(&mut self, _entry: Resource<api::Entry>) -> wasmtime::Result<()> {
-        Ok(())
+    fn drop(&mut self, entry: Resource<api::Entry>) -> wasmtime::Result<()> {
+        shared::drop_entry(self, entry)
     }
 
     fn step(

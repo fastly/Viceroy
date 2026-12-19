@@ -1,14 +1,14 @@
 [package]
 name = "viceroy-lib"
-version = "0.20.2"
 description = "Viceroy implementation details."
-authors = ["Fastly"]
-edition = "2024"
-license = "Apache-2.0 WITH LLVM-exception"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+keywords.workspace = true
 documentation = "https://docs.rs/viceroy-lib"
 homepage = "https://github.com/fastly/Viceroy"
-repository = "https://github.com/fastly/Viceroy"
-keywords = ["wasm", "fastly"]
 categories = [
     "development-tools",
     "network-programming",
@@ -16,12 +16,16 @@ categories = [
     "wasm"
 ]
 include = [
+    "build.rs",
     "CHANGELOG.md",
     "SECURITY.md",
     "src/**/*",
     "tests/fixtures/*.wasm",
     "wasm_abi/wit/**/*",
     "wasm_abi/compute-at-edge-abi/**/*.witx",
+    # Built by `build.rs` at packaging time, not committed.
+    # We don't include the adapter source so consumers don't
+    # have to build with a wasm toolchain when using the crate.
     "wasm_abi/data/*.wasm",
 ]
 rust-version = "1.95"
@@ -29,40 +33,43 @@ rust-version = "1.95"
 [dependencies]
 anyhow = { workspace = true }
 async-trait = "0.1.59"
-bytes = "^1.2.1"
-bytesize = "^1.1.0"
+bytes = { workspace = true }
 cfg-if = "^1.0"
 clap = { workspace = true }
-cranelift-entity = "^0.123.0"
+cranelift-entity = { workspace = true }
 fastly-shared = "^0.13.0"
 flate2 = "^1.0.24"
 futures = { workspace = true }
-http = "^0.2.8"
-http-body = "^0.4.5"
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
 hyper = { workspace = true }
+hyper-util = { workspace = true, features = ["server-auto"] }
+futures-util = "0.3.34"
 itertools = { workspace = true }
 lazy_static = "^1.4.0"
 pin-project = { workspace = true }
 regex = "^1.3.9"
-rustls = "^0.21.1"
-rustls-native-certs = "^0.6.3"
-rustls-pemfile = "^1.0.3"
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+rustls-pemfile = { workspace = true }
 serde = "^1.0.145"
 serde_derive = "^1.0.114"
 serde_json = { workspace = true }
-thiserror = "^1.0.37"
+thiserror = "^2.0.20"
 tokio = { workspace = true }
-tokio-rustls = "^0.24.1"
-toml = "^0.5.9"
+tokio-rustls = { workspace = true }
+toml = "^1.1.6"
+tower-service = "0.3"
 tracing = { workspace = true }
 tracing-futures = { workspace = true }
 url = { workspace = true }
 wasmparser = { workspace = true }
 wasm-encoder = { workspace = true }
-# Disable the "serde" feature which we don't need.
-wasm-metadata = { version = "0.250.0", default-features = false }
+wasm-metadata = { workspace = true }
 wit-component = { workspace = true }
 wasmtime = { workspace = true }
+wasmtime-internal-debugger = { workspace = true }
 wasmtime-wasi = { workspace = true }
 wasmtime-wasi-io = { workspace = true }
 wasmtime-wasi-nn = { workspace = true }
@@ -70,11 +77,12 @@ wat = { workspace = true }
 wiggle = { workspace = true }
 base64 = { workspace = true }
 moka = { version = "0.12.12", features = ["future"] }
-walrus = "0.23.3"
+walrus = "0.27.2"
 
 [dev-dependencies]
+http-body-util = { workspace = true, features = ["channel"] }
 proptest = "1.6.0"
-proptest-derive = "0.5.1"
+proptest-derive = "0.8.0"
 tempfile = "3.6.0"
 
 [features]
@@ -83,15 +91,10 @@ test-fatalerror-config = []
 
 [workspace]
 members = [
-    "cli"
-]
-resolver = "3"
-
-# Exclude our integration test fixtures, which need to be compiled to wasm
-# (managed by the Makefile)
-exclude = [
+    "cli",
     "test-fixtures",
 ]
+resolver = "3"
 
 # Specify `cli` as the default workspace member to operate on. This means that
 # commands like `cargo run` will run the CLI binary by default.
@@ -120,30 +123,77 @@ inherits = "dev"
 lto = "fat"
 codegen-units = 1
 
+[lints]
+workspace = true
+
+[workspace.package]
+version = "0.23.1"
+authors = ["Fastly"]
+license = "Apache-2.0 WITH LLVM-exception"
+edition = "2024"
+repository = "https://github.com/fastly/Viceroy"
+keywords = ["wasm", "fastly"]
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+invalid_codeblock_attributes = "warn"
+
 [workspace.dependencies]
+viceroy-lib = { path = ".", version = "=0.23.1" }
+
 anyhow = "1.0.31"
-base64 = "0.21.2"
+base64 = "0.23.1"
 clap = { version = "^4.0.18", features = ["derive"] }
-hyper = { version = "=0.14.26", features = ["full"] }
-itertools = "0.10.5"
+hyper = { version = "1.12.0", features = ["full"] }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "http2", "tokio"] }
+http = { version = "1.5.0" }
+http-body = { version = "1.1.0" }
+http-body-util = { version = "0.1.5" }
+itertools = "0.15.0"
 pin-project = "1.0.8"
-rustls = { version = "0.21.5", features = ["dangerous_configuration"] }
-rustls-pemfile = "1.0.3"
+rustls = "0.23.45"
+rustls-native-certs = "0.8.4"
+rustls-pemfile = "2.2.0"
 serde_json = "1.0.59"
-tokio = { version = "1.49.0", features = ["full"] }
-tokio-rustls = "0.24.1"
+tokio = { version = "1.53.0", features = ["full"] }
+tokio-rustls = "0.26.5"
 tracing = "0.1.37"
 tracing-futures = "0.2.5"
 futures = "0.3.24"
 url = "2.3.1"
+bytes = "1.12.1"
 
 # Wasmtime dependencies
-wasmtime = { version =  "39.0.2", features = ["call-hook"] }
-wasmtime-wasi = "39.0.2"
-wasmtime-wasi-io = "39.0.2"
-wasmtime-wasi-nn = "39.0.2"
-wiggle = "39.0.2"
-wat = "1.250.0"
-wasmparser = "0.250.0"
-wasm-encoder = { version = "0.250.0", features = ["wasmparser"] }
-wit-component = "0.250.0"
+wasmtime = { version =  "48.0.11", features = ["anyhow", "call-hook", "debug"] }
+# Wasmtime's guest-debugger host, which drives a guest under the gdbstub component for
+# `--gdbstub`. It is an internal Wasmtime crate, so it must be pinned to Wasmtime's exact version.
+wasmtime-internal-debugger = "=48.0.11"
+wasmtime-wasi = "48.0.11"
+wasmtime-wasi-io = "48.0.11"
+wasmtime-wasi-nn = "48.0.11"
+wiggle = "48.0.11"
+
+# The wasm-tools crates below are also used internally by
+# wasmtime. Ideally they're on the exact versions wasmtime 48.0.11 depends on
+# (0.254), otherwise the build ends up with two copies of each: ours and wasmtime's.
+#
+# However, to support custom page size, we need to use a more recent version
+# of wasm-tools. With the next wasmtime bump, we can hopefully unify the
+# version again.
+#
+# `wat` is versioned 1.x, so a caret requirement would float past the release
+# wasmtime uses and drag a second `wast`/`wasm-encoder`/`wasmparser` in with
+# it. Pin it exactly; the 0.x crates below are already held by their minor.
+wat = "=1.262.0"
+wasmparser = "0.262.0"
+wasm-encoder = { version = "0.262.0", features = ["wasmparser"] }
+wit-component = "0.262.0"
+# Disable the "serde" feature which we don't need.
+wasm-metadata = { version = "0.262.0", default-features = false }
+# The series Wasmtime 48 uses. Don't go below 0.135: entity_impl! in older releases uses
+# primitive constants deprecated in Rust 1.99. Newer series need a newer Rust than our 1.95
+# minimum.
+cranelift-entity = "0.135.11"
+
+# test fixtures, used only in dev-dependencies
+test-fixtures-artifacts = { path = "test-fixtures/artifacts" }

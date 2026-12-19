@@ -2,10 +2,11 @@ use {
     crate::component::{
         bindings::fastly::compute::{http_req, kv_store::KvError, types},
         compute::backend::HealthcheckCreationError,
+        trappable::{Trappable, TrappableError, TrappableKvError, TrappableOpenError},
     },
     crate::{
         config::ClientCertError,
-        error::{self, HandleError},
+        error::{self, HyperErrorKind},
         object_store::{KeyValidationError, KvStoreError, ObjectStoreError},
         wiggle_abi::{DictionaryError, SecretStoreError},
     },
@@ -15,7 +16,6 @@ use {
         status::InvalidStatusCode,
         uri::InvalidUri,
     },
-    wasmtime_wasi::ResourceTableError,
 };
 
 impl types::Error {
@@ -30,12 +30,6 @@ impl types::Error {
 impl From<std::convert::Infallible> for types::Error {
     fn from(_: std::convert::Infallible) -> Self {
         unreachable!()
-    }
-}
-
-impl From<HandleError> for types::Error {
-    fn from(_: HandleError) -> Self {
-        panic!("`HandleError` should not be used in components")
     }
 }
 
@@ -122,48 +116,39 @@ impl From<wiggle::GuestError> for types::Error {
     }
 }
 
-impl From<ObjectStoreError> for types::Error {
+impl From<ObjectStoreError> for TrappableError {
     fn from(err: ObjectStoreError) -> Self {
         use ObjectStoreError::*;
         match err {
-            MissingObject => panic!("`MissingObject` should not be used in components"),
-            PoisonedLock => panic!("{}", err),
-            UnknownObjectStore(_) => types::Error::InvalidArgument,
+            MissingObject | PoisonedLock => Trappable::Trap(err.into()),
+            UnknownObjectStore(_) => types::Error::InvalidArgument.into(),
         }
     }
 }
 
-impl From<KvStoreError> for types::Error {
+impl From<KvStoreError> for TrappableError {
     fn from(err: KvStoreError) -> Self {
         use KvStoreError::*;
         match err {
-            Uninitialized => panic!("{}", err),
-            BadRequest => types::Error::InvalidArgument,
-            PreconditionFailed => types::Error::InvalidArgument,
-            PayloadTooLarge => types::Error::InvalidArgument,
-            InternalError => types::Error::InvalidArgument,
-            TooManyRequests => types::Error::InvalidArgument,
+            Uninitialized => Trappable::Trap(err.into()),
+            BadRequest | PreconditionFailed | PayloadTooLarge | InternalError | TooManyRequests => {
+                types::Error::InvalidArgument.into()
+            }
         }
     }
 }
 
-impl From<ResourceTableError> for types::Error {
-    fn from(err: ResourceTableError) -> Self {
-        panic!("{}", err)
-    }
-}
-
-impl From<KvStoreError> for KvError {
+impl From<KvStoreError> for TrappableKvError {
     fn from(err: KvStoreError) -> Self {
         use KvStoreError::*;
-        match err {
-            Uninitialized => panic!("{}", err),
+        Trappable::Error(match err {
+            Uninitialized => return Trappable::Trap(err.into()),
             BadRequest => KvError::BadRequest,
             PreconditionFailed => KvError::PreconditionFailed,
             PayloadTooLarge => KvError::PayloadTooLarge,
             InternalError => KvError::InternalError,
             TooManyRequests => KvError::TooManyRequests,
-        }
+        })
     }
 }
 
@@ -173,28 +158,30 @@ impl From<KeyValidationError> for types::Error {
     }
 }
 
-impl From<SecretStoreError> for types::Error {
+impl From<KeyValidationError> for KvError {
+    fn from(_: KeyValidationError) -> Self {
+        KvError::BadRequest
+    }
+}
+
+impl From<SecretStoreError> for TrappableError {
     fn from(err: SecretStoreError) -> Self {
         use SecretStoreError::*;
         match err {
-            UnknownSecretStore(_) => {
-                panic!("`UnknownSecretStore` should not be used in components")
+            UnknownSecretStore(_) | UnknownSecret(_) => Trappable::Trap(err.into()),
+            InvalidSecretStoreHandle(_) | InvalidSecretHandle(_) => {
+                types::Error::InvalidArgument.into()
             }
-            UnknownSecret(_) => panic!("`UnknownSecret` should not be used in components"),
-            InvalidSecretStoreHandle(_) => types::Error::InvalidArgument,
-            InvalidSecretHandle(_) => types::Error::InvalidArgument,
         }
     }
 }
 
-impl From<DictionaryError> for types::Error {
+impl From<DictionaryError> for TrappableError {
     fn from(err: DictionaryError) -> Self {
         use DictionaryError::*;
         match err {
-            UnknownDictionaryItem(_) => {
-                panic!("`UnknownDictionaryItem` should not be used in components")
-            }
-            UnknownDictionary(_) => types::Error::InvalidArgument,
+            UnknownDictionaryItem(_) => Trappable::Trap(err.into()),
+            UnknownDictionary(_) => types::Error::InvalidArgument.into(),
         }
     }
 }
@@ -205,41 +192,32 @@ impl From<HealthcheckCreationError> for types::Error {
     }
 }
 
-impl From<error::Error> for types::Error {
+impl From<error::Error> for TrappableError {
     fn from(err: error::Error) -> Self {
         use error::Error;
-        match err {
+        Trappable::Error(match err {
             Error::BufferLengthError { .. } => types::Error::BufferLen(0),
             Error::InvalidArgument => types::Error::InvalidArgument,
             Error::Unsupported { .. } => types::Error::Unsupported,
-            Error::HandleError { .. } => panic!("`HandleError` should not be used in components"),
+            Error::HandleError(err) => return err.into(),
             Error::InvalidStatusCode { .. } => types::Error::InvalidArgument,
             // Map specific kinds of `hyper::Error` into their respective error codes.
-            Error::HyperError(e) if e.is_parse() => types::Error::HttpInvalid,
-            Error::HyperError(e) if e.is_user() => types::Error::HttpUser,
-            Error::HyperError(e) if e.is_incomplete_message() => types::Error::HttpIncomplete,
-            Error::HyperError(_) => types::Error::GenericError,
-            // BackendConnectionError wraps hyper::Error with context
-            Error::BackendConnectionError { source, .. } if source.is_parse() => {
-                types::Error::HttpInvalid
-            }
-            Error::BackendConnectionError { source, .. } if source.is_user() => {
-                types::Error::HttpUser
-            }
-            Error::BackendConnectionError { source, .. } if source.is_incomplete_message() => {
-                types::Error::HttpIncomplete
-            }
-            Error::BackendConnectionError { .. } => types::Error::GenericError,
+            Error::HyperError(e) => match e.kind() {
+                HyperErrorKind::Invalid => types::Error::HttpInvalid,
+                HyperErrorKind::User => types::Error::HttpUser,
+                HyperErrorKind::Incomplete => types::Error::HttpIncomplete,
+                HyperErrorKind::Timeout | HyperErrorKind::Other => types::Error::GenericError,
+            },
             // Destructuring a GuestError is recursive, so we use a helper function:
             Error::GuestError(e) => e.into(),
             // We delegate to some error types' own implementation of `to_fastly_status`.
-            Error::DictionaryError(e) => e.into(),
-            Error::ObjectStoreError(e) => e.into(),
-            Error::KvStoreError(e) => e.into(),
-            Error::SecretStoreError(e) => e.into(),
+            Error::DictionaryError(e) => return e.into(),
+            Error::ObjectStoreError(e) => return e.into(),
+            Error::KvStoreError(e) => return e.into(),
+            Error::SecretStoreError(e) => return e.into(),
             Error::CacheError(e) => e.into(),
             Error::HealthcheckCreationError(e) => e.into(),
-            Error::ValueAbsent => panic!("`ValueAbsent` should not be used in components"),
+            Error::ValueAbsent => return Trappable::Trap(err.into()),
             Error::LimitExceeded { .. } => types::Error::LimitExceeded,
             // All other hostcall errors map to a generic `ERROR` value.
             Error::AbiVersionMismatch
@@ -251,7 +229,6 @@ impl From<error::Error> for types::Error {
             | Error::FastlyConfig(_)
             | Error::FatalError(_)
             | Error::FileFormat
-            | Error::Infallible(_)
             | Error::InvalidClientCert(_)
             | Error::InvalidHeaderName(_)
             | Error::InvalidHeaderValue(_)
@@ -280,14 +257,14 @@ impl From<error::Error> for types::Error {
             | Error::TlsNoValidCACerts
             | Error::TlsInvalidHost
             | Error::TlsCertificateValidationFailed => types::Error::GenericError,
-        }
+        })
     }
 }
 
-impl From<error::Error> for types::OpenError {
+impl From<error::Error> for TrappableOpenError {
     fn from(err: error::Error) -> Self {
         use error::Error;
-        match err {
+        Trappable::Error(match err {
             Error::UnknownObjectStore(_)
             | Error::UnknownBackend(_)
             | Error::SecretStoreError(SecretStoreError::UnknownSecretStore(_))
@@ -298,18 +275,34 @@ impl From<error::Error> for types::OpenError {
             Error::InvalidArgument => types::OpenError::InvalidSyntax,
             Error::LimitExceeded { .. } => types::OpenError::LimitExceeded,
             Error::Unsupported { .. } => types::OpenError::Unsupported,
+            Error::HandleError(err) => return err.into(),
+            Error::ValueAbsent
+            | Error::ObjectStoreError(
+                ObjectStoreError::MissingObject | ObjectStoreError::PoisonedLock,
+            )
+            | Error::KvStoreError(KvStoreError::Uninitialized) => {
+                return Trappable::Trap(err.into());
+            }
             _ => types::OpenError::GenericError,
-        }
+        })
     }
 }
 
-impl From<error::Error> for KvError {
+impl From<error::Error> for TrappableKvError {
     fn from(err: error::Error) -> Self {
         use error::Error;
-        match err {
+        Trappable::Error(match err {
             Error::InvalidStatusCode { .. } | Error::InvalidArgument => KvError::BadRequest,
             Error::LimitExceeded { .. } => KvError::PayloadTooLarge,
+            Error::HandleError(err) => return err.into(),
+            Error::ValueAbsent
+            | Error::ObjectStoreError(
+                ObjectStoreError::MissingObject | ObjectStoreError::PoisonedLock,
+            )
+            | Error::KvStoreError(KvStoreError::Uninitialized) => {
+                return Trappable::Trap(err.into());
+            }
             _ => KvError::InternalError,
-        }
+        })
     }
 }

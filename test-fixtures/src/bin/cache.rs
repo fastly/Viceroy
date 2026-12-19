@@ -1,9 +1,9 @@
 //! A guest program to test the core cache API works properly.
 
 use bytes::Bytes;
+use fastly::Body;
 use fastly::cache::core::*;
 use fastly::http::{HeaderName, HeaderValue};
-use fastly::Body;
 use std::io::{Read, Write};
 use std::time::Duration;
 use uuid::Uuid;
@@ -69,6 +69,7 @@ fn main() {
 
     run_test!(test_stream_back);
     run_test!(test_stream_back_fixed);
+    run_test!(test_abandoned_fill);
 
     eprintln!("Completed all tests for version {service}")
 }
@@ -112,10 +113,9 @@ fn poll_known_length(key: &CacheKey) -> Found {
         if let Some(v) = lookup(key.clone())
             .execute()
             .expect("lookup should not generate error")
+            && v.known_length().is_some()
         {
-            if v.known_length().is_some() {
-                return v;
-            }
+            return v;
         }
         std::thread::sleep(SLEEP);
     }
@@ -295,7 +295,7 @@ fn test_edge_expires_after_ttl() {
     let result = insert(key.clone(), Duration::from_secs(1))
         .deliver_node_max_age(Duration::from_secs(104))
         .execute();
-    if !result.is_err() {
+    if result.is_ok() {
         panic!("error to provide deliver_node_max_age > ttl");
     }
 }
@@ -734,9 +734,9 @@ fn test_concurrent_range() {
         .to_stream_from_range(Some(6), Some(14))
         .unwrap();
 
-    writer_unknown_length.write(body).unwrap();
+    writer_unknown_length.write_all(body).unwrap();
     writer_unknown_length.finish().unwrap();
-    writer_known_length.write(body).unwrap();
+    writer_known_length.write_all(body).unwrap();
     writer_known_length.finish().unwrap();
 
     let body_unknown_length = body_unknown_length.into_bytes();
@@ -757,7 +757,9 @@ fn test_concurrent_range_fixed() {
 
     // The to_stream_from_range() call below will block until the first byte of the range is available.
     // Make it available.
-    writer_unknown_length.write(&body.as_bytes()[0..7]).unwrap();
+    writer_unknown_length
+        .write_all(&body.as_bytes()[0..7])
+        .unwrap();
     writer_unknown_length.flush().unwrap();
 
     // Then ask for a streaming body, with just part of the range.
@@ -771,7 +773,9 @@ fn test_concurrent_range_fixed() {
         .unwrap();
 
     // Finish writing:
-    writer_unknown_length.write(&body.as_bytes()[7..]).unwrap();
+    writer_unknown_length
+        .write_all(&body.as_bytes()[7..])
+        .unwrap();
     writer_unknown_length.finish().unwrap();
 
     let body_unknown_length = body_unknown_length.into_string();
@@ -799,7 +803,7 @@ fn test_concurrent_range_known_length_fixed() {
         .to_stream_from_range(Some(6), Some(14))
         .unwrap();
 
-    writer_known_length.write(body).unwrap();
+    writer_known_length.write_all(body).unwrap();
     writer_known_length.finish().unwrap();
 
     let body_known_length = body_known_length.into_bytes();
@@ -816,7 +820,7 @@ fn test_transaction_range_fixed() {
         .execute()
         .unwrap();
     let mut writer = tx1.insert(Duration::from_secs(122)).execute().unwrap();
-    writer.write(&body.as_bytes()[..7]).unwrap();
+    writer.write_all(&body.as_bytes()[..7]).unwrap();
     writer.flush().unwrap();
 
     // Next transaction should be ready immediately, because the write has started.
@@ -830,7 +834,7 @@ fn test_transaction_range_fixed() {
     let body2 = found.to_stream_from_range(Some(6), Some(14)).unwrap();
 
     // Finish the write:
-    writer.write(&body.as_bytes()[7..]).unwrap();
+    writer.write_all(&body.as_bytes()[7..]).unwrap();
     writer.finish().unwrap();
 
     let got = body2.into_string();
@@ -855,7 +859,7 @@ fn test_known_length_nonblocking() {
     let body = read.to_stream_from_range(Some(6), Some(14)).unwrap();
 
     // Finish the write, so we can convert into bytes:
-    writer.write(source).unwrap();
+    writer.write_all(source).unwrap();
     writer.finish().unwrap();
 
     let got = body.into_bytes();
@@ -870,7 +874,7 @@ fn test_known_length_invalid_range() {
         .known_length(source.len() as u64)
         .execute()
         .unwrap();
-    writer.write(source).unwrap();
+    writer.write_all(source).unwrap();
     writer.flush().unwrap();
 
     // Perform a lookup and get a body for the given range.
@@ -890,13 +894,14 @@ fn test_known_length_invalid_range() {
     // Known-invalid: the indices are backwards.
     let _got = get_body(Some(6), Some(4)).unwrap_err();
 
-    let mut bodies = Vec::new();
     // Each of these is invalid in some way; so, they should always return the full body,
     // because the length of the cached item is known.
-    bodies.push(get_body(Some(after_end), None).unwrap());
-    bodies.push(get_body(Some(4), Some(after_end)).unwrap());
-    bodies.push(get_body(None, Some(after_end)).unwrap());
-    bodies.push(get_body(None, Some(0)).unwrap());
+    let bodies = vec![
+        get_body(Some(after_end), None).unwrap(),
+        get_body(Some(4), Some(after_end)).unwrap(),
+        get_body(None, Some(after_end)).unwrap(),
+        get_body(None, Some(0)).unwrap(),
+    ];
 
     // Finish the write, so we can convert into bodies:
     writer.finish().unwrap();
@@ -914,7 +919,7 @@ fn test_unknown_length_invalid_range() {
     let mut writer = insert(key.clone(), Duration::from_secs(10))
         .execute()
         .unwrap();
-    writer.write(body).unwrap();
+    writer.write_all(body).unwrap();
     writer.flush().unwrap();
 
     {
@@ -1040,22 +1045,28 @@ fn test_soft_purge() {
     fastly::http::purge::soft_purge_surrogate_key("keyB").unwrap();
     // Compute Platform will return stale data that has been soft-purged, if it's still within the
     // TTL.
-    assert!(lookup(key1)
-        .execute()
-        .unwrap()
-        .expect("is found")
-        .is_stale());
-    assert!(lookup(key3)
-        .execute()
-        .unwrap()
-        .expect("is found")
-        .is_stale());
+    assert!(
+        lookup(key1)
+            .execute()
+            .unwrap()
+            .expect("is found")
+            .is_stale()
+    );
+    assert!(
+        lookup(key3)
+            .execute()
+            .unwrap()
+            .expect("is found")
+            .is_stale()
+    );
     // key2 is untouched:
-    assert!(!lookup(key2)
-        .execute()
-        .unwrap()
-        .expect("is found")
-        .is_stale());
+    assert!(
+        !lookup(key2)
+            .execute()
+            .unwrap()
+            .expect("is found")
+            .is_stale()
+    );
 }
 
 fn test_purge_variant() {
@@ -1100,11 +1111,13 @@ fn test_purge_variant() {
     fastly::http::purge::purge_surrogate_key("keyA").unwrap();
 
     // keyA was purged:
-    assert!(lookup(key.clone())
-        .header(header.clone(), "value1")
-        .execute()
-        .unwrap()
-        .is_none());
+    assert!(
+        lookup(key.clone())
+            .header(header.clone(), "value1")
+            .execute()
+            .unwrap()
+            .is_none()
+    );
 
     // keyB is fine:
     assert_eq!(
@@ -1139,7 +1152,7 @@ fn test_racing_transactions() {
     let mut rd_body = found.to_stream().unwrap();
 
     // Write the body and read it back:
-    body.write(b"hello").unwrap();
+    body.write_all(b"hello").unwrap();
     body.finish().unwrap();
 
     let mut read = String::new();
@@ -1189,7 +1202,7 @@ fn test_explicit_cancel() {
     tx.cancel_insert_or_update().unwrap();
 
     let t2 = pending.wait().unwrap();
-    assert!(!t2.found().is_some());
+    assert!(t2.found().is_none());
     assert!(t2.must_insert_or_update());
 }
 
@@ -1202,14 +1215,14 @@ fn test_collapse_across_vary() {
     // Prefill with distinct vary rules, with stale responses:
     let b = insert(key.clone(), Duration::ZERO)
         .header(&header1, "value1")
-        .vary_by([&header1].into_iter())
+        .vary_by([&header1])
         .execute()
         .unwrap();
     b.finish().unwrap();
 
     let b = insert(key.clone(), Duration::ZERO)
         .header(&header2, "value2")
-        .vary_by([&header2].into_iter())
+        .vary_by([&header2])
         .execute()
         .unwrap();
     b.finish().unwrap();
@@ -1278,7 +1291,10 @@ fn test_collapse_from_later_vary() {
         .header(&header_a, "bar")
         .execute_async()
         .unwrap();
-    assert!(pending_txn3.pending().unwrap(), "txn3 should be waiting on txn2");
+    assert!(
+        pending_txn3.pending().unwrap(),
+        "txn3 should be waiting on txn2"
+    );
     assert!(txn1.must_insert_or_update());
     assert!(txn2.must_insert_or_update());
 
@@ -1286,7 +1302,7 @@ fn test_collapse_from_later_vary() {
     writer.write_all(b"the-response").unwrap();
     writer.finish().unwrap();
 
-    // Abandon Txn2 to verify that Txn3 falls back to 
+    // Abandon Txn2 to verify that Txn3 falls back to
     // Txn1's wildcard entry instead of spawning a duplicate origin fetch.
     txn2.cancel_insert_or_update().unwrap();
 
@@ -1343,14 +1359,14 @@ fn test_stream_back_fixed() {
 
     // The to_stream_from_range() call below will block until the first byte of the range is available.
     // Make it available.
-    writer.write(&body.as_bytes()[0..7]).unwrap();
+    writer.write_all(&body.as_bytes()[0..7]).unwrap();
     writer.flush().unwrap();
 
     // Then ask for a streaming body, with just part of the range.
     let got = found.to_stream_from_range(Some(6), Some(14)).unwrap();
 
     // Finish writing:
-    writer.write(&body.as_bytes()[7..]).unwrap();
+    writer.write_all(&body.as_bytes()[7..]).unwrap();
     writer.finish().unwrap();
 
     let got = got.into_string();
@@ -1358,12 +1374,105 @@ fn test_stream_back_fixed() {
     assert_eq!(&got, &body[6..=14]);
 }
 
+fn test_abandoned_fill() {
+    // After the writer of a fill abandons the body, no later lookup gets the entry.
+    // The next transaction lookup must become the leader.
+    struct Case {
+        name: &'static str,
+        written: usize,
+        stream_back: bool,
+        abandon: bool,
+    }
+    let cases = [
+        Case {
+            name: "short, stream back",
+            written: 5,
+            stream_back: true,
+            abandon: true,
+        },
+        Case {
+            name: "long, stream back",
+            written: 15,
+            stream_back: true,
+            abandon: true,
+        },
+        Case {
+            name: "short, insert",
+            written: 5,
+            stream_back: false,
+            abandon: true,
+        },
+        Case {
+            name: "long, insert",
+            written: 15,
+            stream_back: false,
+            abandon: true,
+        },
+        Case {
+            name: "short, drop without finish",
+            written: 5,
+            stream_back: false,
+            abandon: false,
+        },
+    ];
+    for case in cases {
+        eprintln!("abandoned fill: {}", case.name);
+        let key = new_key();
+
+        let tx = Transaction::lookup(key.clone()).execute().unwrap();
+        assert!(tx.must_insert_or_update());
+        let builder = tx.insert(Duration::from_secs(600)).known_length(10);
+        let (mut writer, found) = if case.stream_back {
+            builder.execute_and_stream_back().unwrap()
+        } else {
+            let writer = builder.execute().unwrap();
+            let found = lookup(key.clone())
+                .execute()
+                .unwrap()
+                .expect("a lookup must find the fill while it streams");
+            (writer, found)
+        };
+
+        writer.write_all(&vec![b'a'; case.written]).unwrap();
+        if case.abandon {
+            writer.abandon().unwrap();
+        } else {
+            std::mem::drop(writer);
+        }
+
+        // A reader of the fill gets an error, not a short body that ends as if complete.
+        // The error also tells us that the host has seen the end of the fill.
+        let mut data = Vec::new();
+        found
+            .to_stream()
+            .unwrap()
+            .read_to_end(&mut data)
+            .expect_err("a read of an abandoned fill must fail");
+
+        assert!(
+            lookup(key.clone()).execute().unwrap().is_none(),
+            "a lookup must not find an abandoned fill"
+        );
+        let tx = Transaction::lookup(key.clone()).execute().unwrap();
+        assert!(
+            tx.found().is_none(),
+            "a transaction lookup must not find an abandoned fill"
+        );
+        assert!(
+            tx.must_insert_or_update(),
+            "the transaction lookup after an abandoned fill must be the leader"
+        );
+        tx.cancel_insert_or_update().unwrap();
+    }
+}
+
 fn test_simple_cache_expires() {
     let key = new_key();
 
     let body = "hello beautiful world";
 
-    let _ = fastly::cache::simple::get_or_set(key.clone(), body, Duration::from_secs(1)).expect("insert into simple cache");
+    let _ = fastly::cache::simple::get_or_set(key.clone(), body, Duration::from_secs(1))
+        .expect("insert into simple cache");
     std::thread::sleep(Duration::from_secs(2));
     let returned = fastly::cache::simple::get(key).expect("retrieve from simple cache");
     // Stale, and simple cache doesn't support SWR
@@ -1375,12 +1484,16 @@ fn test_core_cache_expires() {
 
     let body = "hello beautiful world";
 
-    let mut v = fastly::cache::core::insert(key.clone(), Duration::from_secs(1)).execute().expect("insert into core cache");
+    let mut v = fastly::cache::core::insert(key.clone(), Duration::from_secs(1))
+        .execute()
+        .expect("insert into core cache");
     v.write_all(body.as_bytes()).expect("write body");
     v.finish().expect("finish insert");
 
     std::thread::sleep(Duration::from_secs(2));
-    let returned = fastly::cache::core::lookup(key).execute().expect("retrieve from core cache");
+    let returned = fastly::cache::core::lookup(key)
+        .execute()
+        .expect("retrieve from core cache");
     // Stale, no SWR
     assert!(returned.is_none());
 }

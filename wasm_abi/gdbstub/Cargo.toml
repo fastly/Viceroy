@@ -1,0 +1,27 @@
+# Vendored copy of Wasmtime's gdbstub debugger component
+# (`crates/gdbstub-component` in the Wasmtime repository), at the Wasmtime
+# release Viceroy is built against. Regenerate with update.sh; see README.md.
+[package]
+name = "viceroy-gdbstub-component"
+version = "48.0.11"
+edition = "2024"
+license = "Apache-2.0 WITH LLVM-exception"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.60.0", default-features = false, features = ["macros"] }
+anyhow = { version = "1.0.103", default-features = false }
+clap = { version = "4.5.48", default-features = false, features = ["std", "derive"] }
+wstd = "0.6.5"
+wasip2 = "1.0"
+futures = "0.3.31"
+gdbstub = "0.7.10"
+gdbstub_arch = "0.3.3"
+log = { version = "0.4.28", default-features = false }
+env_logger = "0.11.5"
+
+# This is its own workspace, built for `wasm32-wasip2` by Viceroy's `build.rs`.
+[workspace]

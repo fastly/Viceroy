@@ -415,6 +415,7 @@ pub enum CacheOverride {
         stale_while_revalidate: Option<u32>,
         pci: bool,
         surrogate_key: Option<HeaderValue>,
+        lookup_timeout_ms: Option<u32>,
     },
 }
 
@@ -432,6 +433,7 @@ impl CacheOverride {
         ttl: u32,
         swr: u32,
         surrogate_key: Option<HeaderValue>,
+        lookup_timeout_ms: u32,
     ) -> Option<Self> {
         CacheOverrideTag::from_bits(tag).map(|tag| {
             if tag.contains(CacheOverrideTag::PASS) {
@@ -450,12 +452,18 @@ impl CacheOverride {
             } else {
                 None
             };
+            let lookup_timeout_ms = if tag.contains(CacheOverrideTag::LOOKUP_TIMEOUT) {
+                Some(lookup_timeout_ms)
+            } else {
+                None
+            };
             let pci = tag.contains(CacheOverrideTag::PCI);
             CacheOverride::Override {
                 ttl,
                 stale_while_revalidate,
                 pci,
                 surrogate_key,
+                lookup_timeout_ms,
             }
         })
     }
@@ -562,8 +570,7 @@ mod tests {
     proptest! {
         #[test]
         fn reject_cache_key_too_long(l in 4097usize..5000) {
-            let mut v : Vec<u8> = Vec::new();
-            v.resize(l, 0);
+            let v : Vec<u8> = vec![0; l];
             CacheKey::try_from(&v).unwrap_err();
         }
     }
@@ -571,8 +578,7 @@ mod tests {
     proptest! {
         #[test]
         fn accept_valid_cache_key_len(l in 0usize..4096) {
-            let mut v : Vec<u8> = Vec::new();
-            v.resize(l, 0);
+            let v : Vec<u8> = vec![0; l];
             let _ = CacheKey::try_from(&v).unwrap();
         }
     }

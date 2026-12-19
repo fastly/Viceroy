@@ -2,6 +2,139 @@
 
 - Allow shared CLI options before explicit `serve` and `run` subcommands. ([#358](https://github.com/fastly/Viceroy/issues/358))
 
+- Support loading wasm from bytes and improve import trap behavior ([#797](https://github.com/fastly/Viceroy/pull/797))
+
+- Update to Wasmtime 48.
+
+- Enable the same Wasm proposals as production, including disabling those
+  enabled by default in upstream wasmtime.
+
+- Component hostcalls trap instead of panicking on unexpected host errors, such as a full
+  resource table or a handle the host can't find.
+
+- Extract shared component layer for eventual code-sharing between
+  p2 and p3 ABI surfaces.
+  ([#789](https://github.com/fastly/Viceroy/pull/789))
+
+- Add no-op stubs for the `fastly_http_resp::transport_cwnd_hint_set` and
+  `fastly_http_resp::transport_cc_algo_hint_set` hostcalls.
+
+- Add a `--gdbstub [ADDR:]PORT` flag for debugging guests at the Wasm level with LLDB, like
+  `wasmtime run -g`: each guest execution (each request, for `serve`) starts paused until a
+  Wasm-enabled LLDB connects with `process connect --plugin wasm connect://127.0.0.1:PORT`, and can
+  then be stepped through with breakpoints and source-level variables. Viceroy builds Wasmtime's
+  gdbstub debugger component from a vendored copy in `wasm_abi/gdbstub`.
+
+## 0.23.0 (2026-12-01)
+
+- Support `fastly_http_resp::reason_phrase_get` for reading backend HTTP/1 reason phrases.
+
+- Update hyper to 1.12.0. ([#770](https://github.com/fastly/Viceroy/pull/770))
+- Write guest profiles of core Wasm modules with offsets into the Wasm binary instead of offsets
+  into the compiled native code, so tools can symbolize them from the module's DWARF without
+  reproducing Viceroy's compilation.
+
+- Add a `--compilation-cache-dir` flag that configures wasmtime's `wasmtime::Cache` for the engine.
+  This allows reusing native code for guests across multiple runs of Viceroy.
+
+- Add a `--disable-symbolization` flag that skips symbolizing guest backtraces, like
+  `WASMTIME_BACKTRACE_DETAILS=0`, and let `WASMTIME_BACKTRACE_DETAILS` control symbolization when
+  it is set. Both make guests that start many threads or tasks much faster.
+
+- Fix the Core Cache when the writer of an insert abandons the body, or drops it without
+  `finish()`. Lookups no longer find that entry, and the next transaction lookup must insert or
+  update. Before this fix, lookups found a usable entry whose body could not be read.
+
+- Fix two panics in cached bodies that do not complete. A reader panicked when the body failed
+  after the reader got some data. The body collector panicked when it got more data after the
+  body was longer than its declared length.
+
+- Support custom page size in `viceroy adapt`. ([#714](https://github.com/fastly/Viceroy/pull/714))
+
+## 0.22.0 (2026-10-27)
+
+- Provide `fastly_compute_runtime::has_{domain_inspector,image_optimizer,origin_inspector}`
+  hostcall stubs, which report every product as disabled.
+  ([#753](https://github.com/fastly/Viceroy/pull/753))
+
+- Remove lint config from rust source, tighten CI.
+  ([#750](https://github.com/fastly/Viceroy/pull/750))
+
+- Fix `async_io` test.
+  See [#286](https://github.com/fastly/Viceroy/issues/286).
+  ([#739](https://github.com/fastly/Viceroy/pull/739))
+
+- Report NotFound for delete_wait of missing key.
+  See [#722](https://github.com/fastly/Viceroy/issues/722).
+  ([#736](https://github.com/fastly/Viceroy/pull/736))
+
+- Restore clippy linting in CI. ([#737](https://github.com/fastly/Viceroy/pull/737))
+
+- Build the WASI p1-to-p2 component adapter automatically, instead of checking in non-reproducible
+  binaries that risk going stale. Now we compile them using a build script and release packaging
+  ensures they're present for `cargo package`. Building `viceroy-lib` from crates.io still needs
+  no wasm toolchain, since the binaries are built at publish time and included in the package.
+  See [#536](https://github.com/fastly/Viceroy/issues/536).
+
+- Update to Wasmtime 46. ([#642](https://github.com/fastly/Viceroy/pull/642))
+- Implement the synchronous kv-store WIT API. ([#702](https://github.com/fastly/Viceroy/pull/702))
+
+- Return an empty result from `geo.lookup` on the component ABI for an address without geolocation
+  data, instead of erroring. This matches the witx ABI and the Compute platform.
+  See [#721](https://github.com/fastly/Viceroy/issues/721) and
+  [#734](https://github.com/fastly/Viceroy/pull/734).
+
+- Build adapater automatically instead of requiring it be kept checked-in.
+  See [#720](https://github.com/fastly/Viceroy/pull/720)
+
+## 0.21.1 (2026-09-15)
+
+- Support generating native debug info for the guest, via the new `-g`/`--debug-info` flag and
+  `ExecuteCtxBuilder::with_debug_info`, so that guests can be inspected with `lldb` or `gdb`. This
+  remains off by default: it costs compile time and only helps when the guest itself was built with
+  debug info. See [#52](https://github.com/fastly/Viceroy/issues/52).
+  ([#708](https://github.com/fastly/Viceroy/pull/708))
+
+- Map a body read that ends early to `error.http-incomplete` on the component ABI, which previously
+  answered `error.generic-error` even though the witx ABI mapped it. A truncated body does not
+  satisfy `hyper::Error::is_incomplete_message`, so the cause needs a downcast, and the component
+  mapping had no equivalent of the one in `src/error.rs`. See [#289](https://github.com/fastly/Viceroy/issues/289).
+
+- Avoid using bindings::sync functions in WASI implementations. ([#700](https://github.com/fastly/Viceroy/pull/700))
+- Implement cache_override_v3_set in the component adapter. ([#703](https://github.com/fastly/Viceroy/pull/703))
+- Update to the latest WITs. ([#701](https://github.com/fastly/Viceroy/pull/701))
+- Update test-fixtures to fastly 0.13.1. ([#707](https://github.com/fastly/Viceroy/pull/707))
+- Internal unification of native/guest profiling config. (#[597](https://github.com/fastly/Viceroy/pull/597))
+- Remove the warning about Wasm Component support. ([#709](https://github.com/fastly/Viceroy/pull/709))
+
+## 0.21.0 (2026-08-25)
+
+- Enable support for the wide-arithmetic feature. ([#679](https://github.com/fastly/Viceroy/pull/679))
+
+- Implement `backend.get-host` on the component ABI, which previously always returned
+  `error.unsupported` even though the witx ABI implemented it, and report the required buffer
+  length from the component `get-host`/`get-override-host` accessors. ([#677](https://github.com/fastly/Viceroy/pull/677))
+
+- Report Fanout as `unsupported` to the guest when it is not enabled, instead of failing after
+  the guest has returned.
+
+  Previously, calling `redirect_to_grip_proxy` (or `_v2`) without
+  `--local-pushpin-proxy-port` succeeded from the guest's point of view, and Viceroy then
+  generated a plain-text 500 that the guest had no part in producing. The hostcall now returns
+  `FastlyStatus::Unsupported` before the handoff is signaled, matching the behavior of a
+  deployed service that does not have Fanout enabled, so that SDK-level error handling can run.
+  ([#678](https://github.com/fastly/Viceroy/pull/678))
+
+- Add `--enable-local-websocket-passthrough=<true|false>` (default `true`), to simulate a
+  service that does not have the WebSockets feature enabled.
+
+  When set to `false`, `redirect_to_websocket_proxy` (and `_v2`) reports
+  `FastlyStatus::Unsupported` to the guest rather than proxying the request, which makes the
+  "WebSockets not enabled" path testable locally for the first time.
+  ([#678](https://github.com/fastly/Viceroy/pull/678))
+
+- Future-proofed cache override hostcall ([#659](https://github.com/fastly/Viceroy/pull/659))
+
 ## 0.20.1 (2026-07-16)
 
 - Fix wiggle abi implementation for bot detection mocking. ([#664](https://github.com/fastly/Viceroy/pull/664))
@@ -10,7 +143,6 @@
 
 - Always use an `unsafe` block to `unsafe_main_ptr`. ([#643](https://github.com/fastly/Viceroy/pull/643))
 - Add support for healthchecking dynamic backends ([#635](https://github.com/fastly/Viceroy/pull/635))
-- Add support for headers-based bot detection mocking, as well as headless bots in the API, updated to v0.13.0 of Fastly crate ([#658](https://github.com/fastly/Viceroy/pull/658))
 
 ## 0.19.0 (2026-06-16)
 

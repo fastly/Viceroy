@@ -73,7 +73,7 @@ impl FastlyHttpResp for Sandbox {
             if #[cfg(feature = "test-fatalerror-config")] {
                 // Avoid warnings:
                 let _ = (memory, resp_handle, name, buf, buf_len, cursor, ending_cursor_out, nwritten_out);
-                return Err(Error::FatalError("A fatal error occurred in the test-only implementation of header_values_get".to_string()));
+                Err(Error::FatalError("A fatal error occurred in the test-only implementation of header_values_get".to_string()))
             } else {
                 let headers = &self.response_parts(resp_handle)?.headers;
                 multi_value_result!(
@@ -200,6 +200,33 @@ impl FastlyHttpResp for Sandbox {
         Ok(())
     }
 
+    fn reason_phrase_get(
+        &mut self,
+        memory: &mut GuestMemory<'_>,
+        resp_handle: ResponseHandle,
+        reason_phrase_out: GuestPtr<u8>,
+        reason_phrase_max_len: u32,
+        nwritten_out: GuestPtr<u32>,
+    ) -> Result<(), Error> {
+        let parts = self.response_parts(resp_handle)?;
+        let phrase = crate::http::get_reason_phrase(parts);
+
+        if phrase.len() > reason_phrase_max_len as usize {
+            // Report the required size, or zero if it cannot fit in a guest usize.
+            memory.write(nwritten_out, phrase.len().try_into().unwrap_or(0))?;
+            return Err(Error::BufferLengthError {
+                buf: "reason_phrase_out",
+                len: "reason_phrase_max_len",
+            });
+        }
+
+        let phrase_len = u32::try_from(phrase.len())
+            .expect("smaller than reason_phrase_max_len means it must fit");
+        memory.copy_from_slice(phrase, reason_phrase_out.as_array(phrase_len))?;
+        memory.write(nwritten_out, phrase_len)?;
+        Ok(())
+    }
+
     fn framing_headers_mode_set(
         &mut self,
         _memory: &mut GuestMemory<'_>,
@@ -248,6 +275,29 @@ impl FastlyHttpResp for Sandbox {
             HttpKeepaliveMode::NoKeepalive => Err(Error::NotAvailable("No Keepalive")),
             HttpKeepaliveMode::Automatic => Ok(()),
         }
+    }
+
+    fn transport_cwnd_hint_set(
+        &mut self,
+        _memory: &mut GuestMemory<'_>,
+        resp_handle: ResponseHandle,
+        _cwnd: u32,
+    ) -> Result<(), Error> {
+        // only validate input (as a side effect of `response_parts`)
+        let _ = self.response_parts(resp_handle)?;
+        Ok(())
+    }
+
+    fn transport_cc_algo_hint_set(
+        &mut self,
+        memory: &mut GuestMemory<'_>,
+        resp_handle: ResponseHandle,
+        algorithm: GuestPtr<str>,
+    ) -> Result<(), Error> {
+        // only validate input (as a side effect of `response_parts`)
+        let _ = memory.as_str(algorithm)?.ok_or(Error::SharedMemory)?;
+        let _ = self.response_parts(resp_handle)?;
+        Ok(())
     }
 
     fn get_addr_dest_ip(

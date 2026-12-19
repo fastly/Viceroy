@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use viceroy_lib::{GuestProfileConfig, config::UnknownImportBehavior};
+use viceroy_lib::{BacktraceDetails, config::UnknownImportBehavior};
 
 use {
     clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind},
@@ -12,7 +12,7 @@ use {
         net::SocketAddr,
         path::{Path, PathBuf},
     },
-    viceroy_lib::{Error, ProfilingStrategy, config::ExperimentalModule},
+    viceroy_lib::{Error, ProfilingConfig, ProfilingStrategy, config::ExperimentalModule},
     wasmtime::WasmFeatures,
 };
 
@@ -95,7 +95,7 @@ pub struct SharedArgs {
     /// when Viceroy is running as a server it will write the captured
     /// per-request profiles to the `guest-profiles` directory, and as a test
     /// runner it will write the captured profile to the `guest-profile.json`
-    /// file. These profiles can be viewed at https://profiler.firefox.com/.
+    /// file. These profiles can be viewed at <https://profiler.firefox.com/>.
     ///
     /// The `guest` option can be additionally configured as:
     ///
@@ -111,6 +111,22 @@ pub struct SharedArgs {
     /// is disabled.
     #[arg(long = "local-pushpin-proxy-port")]
     local_pushpin_proxy_port: Option<u16>,
+    /// Whether WebSocket passthrough is enabled for the service (default: true).
+    ///
+    /// Set this to `false` to simulate a service that does not have the WebSockets
+    /// feature enabled: `redirect_to_websocket_proxy` will report `unsupported` to
+    /// the guest, so that it can exercise its handling of that state locally.
+    #[arg(
+        long = "enable-local-websocket-passthrough",
+        value_name = "BOOL",
+        action = clap::ArgAction::Set,
+        // `require_equals` keeps the bare form from swallowing the following positional
+        // argument as its value.
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+    )]
+    enable_local_websocket_passthrough: Option<bool>,
     /// Set of experimental WASI modules to link against.
     #[arg(value_enum, long = "experimental_modules", required = false)]
     experimental_modules: Vec<ExperimentalModuleArg>,
@@ -129,6 +145,37 @@ pub struct SharedArgs {
     /// components before running them.
     #[arg(long = "adapt")]
     adapt: bool,
+    /// Generate native debug information for the guest, so that it can be inspected with a
+    /// native debugger such as `lldb` or `gdb`.
+    ///
+    /// This requires the guest to have been built with debug information of its own, and makes
+    /// compilation slower.
+    #[arg(short = 'g', long = "debug-info")]
+    debug_info: bool,
+    /// Debug the guest at the Wasm level with LLDB, by serving the GDB remote protocol on the
+    /// given TCP address.
+    ///
+    /// Accepts a port number (e.g. `1234`), which listens on localhost only, or a full
+    /// `ADDR:PORT`. Each guest execution (the program for `run`, or each request for `serve`)
+    /// starts paused until a debugger connects, with
+    /// `process connect --plugin wasm connect://127.0.0.1:1234` in a Wasm-enabled LLDB.
+    /// Requests are handled one at a time while debugging.
+    ///
+    /// This instruments the compiled guest, which makes it slower, and cannot be combined with
+    /// guest profiling.
+    #[arg(long = "gdbstub", value_name = "[ADDR:]PORT", value_parser = viceroy_lib::parse_gdbstub_addr)]
+    gdbstub: Option<SocketAddr>,
+    /// Do not symbolize wasm backtrace frames, like `WASMTIME_BACKTRACE_DETAILS=0`.
+    ///
+    /// Trap messages then have no source locations, which makes guests that start many threads
+    /// or tasks faster.
+    #[arg(long = "disable-symbolization")]
+    disable_symbolization: bool,
+    /// Directory for the compilation cache, so that previously compiled wasm
+    /// modules can be reused if the wasm code and engine settings are
+    /// compatible.
+    #[arg(long = "compilation-cache-dir", value_name = "DIR")]
+    compilation_cache_dir: Option<PathBuf>,
     /// Enable the Wasm Exception Handling feature.
     #[arg(long)]
     wasm_exceptions: bool,
@@ -258,11 +305,22 @@ impl SharedArgs {
         self.log_stderr
     }
 
-    /// Whether to enable wasmtime's builtin profiler.
-    pub fn profiling_strategy(&self) -> ProfilingStrategy {
-        match self.profile {
-            Some(Profile::Native(s)) => s,
-            _ => ProfilingStrategy::None,
+    /// Get the unified profiling configuration
+    pub fn profiling_config(&self) -> ProfilingConfig {
+        match &self.profile {
+            Some(Profile::Native(strategy)) => ProfilingConfig::Native(*strategy),
+            Some(Profile::Guest {
+                path,
+                sample_period,
+            }) => ProfilingConfig::Guest {
+                path: PathBuf::from(
+                    path.as_ref()
+                        .map(|p| p.as_str())
+                        .unwrap_or("guest-profiles"),
+                ),
+                sample_period: sample_period.unwrap_or(Duration::from_micros(50)),
+            },
+            None => ProfilingConfig::None,
         }
     }
 
@@ -271,24 +329,9 @@ impl SharedArgs {
         self.local_pushpin_proxy_port
     }
 
-    /// Configuration for guest profiling if enabled
-    pub fn guest_profile_config(&self) -> Option<GuestProfileConfig> {
-        if let Some(Profile::Guest {
-            path,
-            sample_period,
-        }) = &self.profile
-        {
-            Some(GuestProfileConfig {
-                path: PathBuf::from(
-                    path.as_ref()
-                        .map(|p| p.as_str())
-                        .unwrap_or("guest-profiles"),
-                ),
-                sample_period: sample_period.unwrap_or_else(|| Duration::from_micros(50)),
-            })
-        } else {
-            None
-        }
+    /// Whether WebSocket passthrough is enabled for the service (default: true).
+    pub fn enable_local_websocket_passthrough(&self) -> bool {
+        self.enable_local_websocket_passthrough.unwrap_or(true)
     }
 
     /// Set of experimental wasi modules to link against.
@@ -312,13 +355,57 @@ impl SharedArgs {
         self.adapt
     }
 
+    /// Whether to generate native debug information for the guest.
+    pub fn debug_info(&self) -> bool {
+        self.debug_info
+    }
+
+    /// The address to serve the gdbstub debugger on, if any.
+    pub fn gdbstub(&self) -> Option<SocketAddr> {
+        self.gdbstub
+    }
+
+    /// How to symbolize wasm backtrace frames. The flag wins, then `WASMTIME_BACKTRACE_DETAILS`.
+    pub fn backtrace_details(&self) -> BacktraceDetails {
+        if self.disable_symbolization {
+            BacktraceDetails::Disable
+        } else if std::env::var_os("WASMTIME_BACKTRACE_DETAILS").is_some() {
+            BacktraceDetails::Environment
+        } else {
+            BacktraceDetails::Enable
+        }
+    }
+
+    /// The cache for compiled guests, if requested and successfully initialized.
+    pub fn compilation_cache(&self) -> Option<wasmtime::Cache> {
+        let dir = self.compilation_cache_dir.as_ref()?;
+        let create_cache = || -> Result<wasmtime::Cache, anyhow::Error> {
+            // wasmtime requires an absolute cache directory.
+            let dir = std::path::absolute(dir)?;
+            let mut config = wasmtime::CacheConfig::new();
+            config.with_directory(dir);
+            Ok(wasmtime::Cache::new(config)?)
+        };
+        match create_cache() {
+            Ok(cache) => Some(cache),
+            Err(error) => {
+                tracing::warn!(
+                    "could not initialize compilation cache at {}: {error:#}; continuing without caching",
+                    dir.display()
+                );
+                None
+            }
+        }
+    }
+
     pub fn wasm_features(&self) -> WasmFeatures {
-        let mut wasm_features = WasmFeatures::default();
+        let mut wasm_features = viceroy_lib::default_wasm_features();
         if self.wasm_exceptions {
-            wasm_features.insert(WasmFeatures::EXCEPTIONS);
+            // Exceptions depends on gc types.
+            wasm_features.insert(WasmFeatures::EXCEPTIONS | WasmFeatures::GC_TYPES);
         }
         if self.wasm_gc {
-            wasm_features.insert(WasmFeatures::GC);
+            wasm_features.insert(WasmFeatures::GC | WasmFeatures::GC_TYPES);
         }
         if self.wasm_cm_gc {
             wasm_features.insert(WasmFeatures::CM_GC);
@@ -339,6 +426,12 @@ impl SharedArgs {
             "--local-pushpin-proxy-port",
         )?;
 
+        inherit_option(
+            &mut self.enable_local_websocket_passthrough,
+            prefix.enable_local_websocket_passthrough,
+            "--enable-local-websocket-passthrough",
+        )?;
+
         prefix
             .experimental_modules
             .append(&mut self.experimental_modules);
@@ -351,6 +444,18 @@ impl SharedArgs {
         )?;
         self.verbosity = prefix.verbosity.saturating_add(self.verbosity);
         inherit_flag(&mut self.adapt, prefix.adapt, "--adapt")?;
+        inherit_flag(&mut self.debug_info, prefix.debug_info, "--debug-info")?;
+        inherit_option(&mut self.gdbstub, prefix.gdbstub, "--gdbstub")?;
+        inherit_flag(
+            &mut self.disable_symbolization,
+            prefix.disable_symbolization,
+            "--disable-symbolization",
+        )?;
+        inherit_option(
+            &mut self.compilation_cache_dir,
+            prefix.compilation_cache_dir,
+            "--compilation-cache-dir",
+        )?;
         inherit_flag(
             &mut self.wasm_exceptions,
             prefix.wasm_exceptions,
@@ -362,18 +467,30 @@ impl SharedArgs {
     }
 
     fn has_non_verbosity_arguments(&self) -> bool {
-        self.input.is_some()
-            || self.config_path.is_some()
-            || self.log_stdout
-            || self.log_stderr
-            || self.profile.is_some()
-            || self.local_pushpin_proxy_port.is_some()
-            || !self.experimental_modules.is_empty()
-            || self.unknown_import_behavior.is_some()
-            || self.adapt
-            || self.wasm_exceptions
-            || self.wasm_gc
-            || self.wasm_cm_gc
+        // Match every field so new options have to choose how they cross a subcommand.
+        !matches!(
+            self,
+            Self {
+                input: None,
+                config_path: None,
+                log_stdout: false,
+                log_stderr: false,
+                profile: None,
+                local_pushpin_proxy_port: None,
+                enable_local_websocket_passthrough: None,
+                experimental_modules,
+                unknown_import_behavior: None,
+                verbosity: _,
+                adapt: false,
+                debug_info: false,
+                gdbstub: None,
+                disable_symbolization: false,
+                compilation_cache_dir: None,
+                wasm_exceptions: false,
+                wasm_gc: false,
+                wasm_cm_gc: false,
+            } if experimental_modules.is_empty()
+        )
     }
 }
 
@@ -614,6 +731,60 @@ mod opts_tests {
     }
 
     #[test]
+    fn websocket_prefix_preserves_false_and_defaults_to_true() {
+        let input = test_file("minimal.wat");
+        let run_args = expect_run(&[
+            "viceroy",
+            "--enable-local-websocket-passthrough=false",
+            "run",
+            &input,
+        ]);
+        assert!(!run_args.shared().enable_local_websocket_passthrough());
+        let serve_args = expect_serve(&["viceroy", "serve", &input]);
+        assert!(serve_args.shared().enable_local_websocket_passthrough());
+    }
+
+    #[test]
+    fn debugging_and_cache_options_before_serve_are_applied() {
+        let input = test_file("minimal.wat");
+        let serve_args = expect_serve(&[
+            "viceroy",
+            "-g",
+            "--gdbstub=127.0.0.1:8765",
+            "--disable-symbolization",
+            "--compilation-cache-dir=cache",
+            "serve",
+            &input,
+        ]);
+        let shared = serve_args.shared();
+        assert!(shared.debug_info());
+        assert_eq!(shared.gdbstub(), Some("127.0.0.1:8765".parse().unwrap()));
+        assert!(shared.disable_symbolization);
+        assert_eq!(shared.compilation_cache_dir, Some(PathBuf::from("cache")));
+    }
+
+    #[test]
+    fn explicit_shared_options_conflict_with_duplicates_and_adapt() {
+        let input = test_file("minimal.wat");
+        for option in [
+            "--enable-local-websocket-passthrough",
+            "--enable-local-websocket-passthrough=true",
+            "--debug-info",
+            "--gdbstub=127.0.0.1:8765",
+            "--disable-symbolization",
+            "--compilation-cache-dir=cache",
+        ] {
+            for args in [
+                &["viceroy", option, "run", option, &input][..],
+                &["viceroy", option, "adapt", &input][..],
+            ] {
+                let error = parse_command(args).expect_err("invalid option placement");
+                assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{args:?}");
+            }
+        }
+    }
+
+    #[test]
     fn shared_options_can_surround_run() {
         let input = test_file("minimal.wat");
         let run_args = expect_run(&[
@@ -836,6 +1007,34 @@ mod opts_tests {
             let error = parse_command(&args).expect_err("invalid option placement should fail");
             assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
         }
+    }
+
+    #[test]
+    fn compilation_cache_creates_directory() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let cache_dir = dir.path().join("nested/cache");
+        let opts = Opts::try_parse_from([
+            "dummy-program-name",
+            "--compilation-cache-dir",
+            cache_dir.to_str().unwrap(),
+            &test_file("minimal.wat"),
+        ])?;
+        assert!(opts.serve.shared().compilation_cache().is_some());
+        assert!(cache_dir.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_compilation_cache_falls_back_to_no_cache() -> TestResult {
+        let file = tempfile::NamedTempFile::new()?;
+        let opts = Opts::try_parse_from([
+            "dummy-program-name",
+            "--compilation-cache-dir",
+            file.path().to_str().unwrap(),
+            &test_file("minimal.wat"),
+        ])?;
+        assert!(opts.serve.shared().compilation_cache().is_none());
+        Ok(())
     }
 
     /// Test that the default address works as expected.

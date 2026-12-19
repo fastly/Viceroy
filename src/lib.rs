@@ -1,18 +1,5 @@
 //! Viceroy implementation details.
 
-// When building the project in release mode:
-//   (1): Promote warnings into errors.
-//   (2): Deny broken documentation links.
-//   (3): Deny invalid codeblock attributes in documentation.
-//   (4): Promote warnings in examples into errors, except for unused variables.
-#![cfg_attr(not(debug_assertions), deny(warnings))]
-#![cfg_attr(not(debug_assertions), deny(clippy::all))]
-#![cfg_attr(not(debug_assertions), deny(broken_intra_doc_links))]
-#![cfg_attr(not(debug_assertions), deny(invalid_codeblock_attributes))]
-#![cfg_attr(not(debug_assertions), doc(test(attr(deny(warnings)))))]
-#![cfg_attr(not(debug_assertions), doc(test(attr(allow(dead_code)))))]
-#![cfg_attr(not(debug_assertions), doc(test(attr(allow(unused_variables)))))]
-
 pub mod adapt;
 pub mod body;
 pub mod cache;
@@ -26,8 +13,10 @@ mod async_io;
 mod body_tee;
 mod collecting_body;
 pub mod component;
+mod debugger;
 mod downstream;
 mod execute;
+mod guest_profile;
 mod handoff;
 mod http;
 mod linking;
@@ -41,6 +30,15 @@ mod upstream;
 pub mod wiggle_abi;
 
 pub use {
-    error::Error, execute::ExecuteCtx, execute::GuestProfileConfig, execute::WasmFeatures,
-    service::ViceroyService, upstream::BackendConnector, wasmtime::ProfilingStrategy,
+    debugger::parse_gdbstub_addr,
+    error::Error,
+    execute::BacktraceDetails,
+    execute::ExecuteCtx,
+    execute::ExecuteCtxBuilder,
+    execute::ProfilingConfig,
+    execute::WasmFeatures,
+    execute::default_wasm_features,
+    service::{RequestService, ViceroyService},
+    upstream::BackendConnector,
+    wasmtime::ProfilingStrategy,
 };

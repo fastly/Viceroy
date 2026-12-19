@@ -1,16 +1,23 @@
 use crate::{
-    body::{Body, Chunk},
+    body::Body,
     cache::CacheOverride,
     config::Backend,
-    error::Error,
+    error::{Error, HyperError},
     http::framing::apply_request_framing,
     sandbox::{AsyncItem, AsyncItemHandle, ViceroyRequestMetadata},
     wiggle_abi::types::ContentEncodings,
 };
 use futures::Future;
 use http::{HeaderValue, Version, uri};
-use hyper::{Client, HeaderMap, Request, Response, Uri, client::HttpConnector, header};
-use rustls::client::ServerName;
+use hyper::{HeaderMap, Request, Response, Uri, header};
+use hyper_util::{
+    client::legacy::{
+        Client,
+        connect::{Connected, Connection as HyperConnection, HttpConnector},
+    },
+    rt::{TokioExecutor, TokioIo, TokioTimer},
+};
+use rustls::pki_types::ServerName;
 use std::{
     io,
     net::SocketAddr,
@@ -24,6 +31,7 @@ use tokio::{
     net::TcpStream,
 };
 use tokio_rustls::{TlsConnector, client::TlsStream};
+use tower_service::Service;
 use tracing::warn;
 
 static GZIP_VALUES: [HeaderValue; 2] = [
@@ -45,10 +53,15 @@ pub struct TlsConfig {
 
 impl TlsConfig {
     pub fn new() -> Result<TlsConfig, Error> {
-        let certs = rustls_native_certs::load_native_certs().map_err(Error::BadCerts)?;
+        let native_certs = rustls_native_certs::load_native_certs();
+        // we don't want one invalid cert to prevent us from starting up
+        // If the user misses these warnings, they will notice later if the
+        // invalid cert is the one they need to connect to a backend.
+        for err in native_certs.errors {
+            warn!("failed to load ssl certificate: {}", err);
+        }
         let mut roots = rustls::RootCertStore::empty();
-        let (added, failed) =
-            roots.add_parsable_certificates(&certs.into_iter().map(|c| c.0).collect::<Vec<_>>());
+        let (added, failed) = roots.add_parsable_certificates(native_certs.certs);
         if failed > 0 {
             warn!(
                 "failed to load {} certificate(s). attempting to continue with {} available certificate(s)",
@@ -59,7 +72,7 @@ impl TlsConfig {
             return Err(Error::TlsNoCAAvailable);
         }
 
-        let partial_config = rustls::ClientConfig::builder().with_safe_defaults();
+        let partial_config = rustls::ClientConfig::builder();
 
         Ok(TlsConfig {
             partial_config,
@@ -116,8 +129,8 @@ pub struct ConnMetadata {
     pub remote_addr: SocketAddr,
 }
 
-impl hyper::service::Service<Uri> for BackendConnector {
-    type Response = Connection;
+impl Service<Uri> for BackendConnector {
+    type Response = TokioIo<Connection>;
     type Error = BoxError;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, BoxError>> + Send>>;
 
@@ -135,7 +148,8 @@ impl hyper::service::Service<Uri> for BackendConnector {
         // block to avoid capturing `http`
         let connect_fut = self.http.call(backend.uri.clone());
         let mut custom_roots = rustls::RootCertStore::empty();
-        let (added, ignored) = custom_roots.add_parsable_certificates(&self.backend.ca_certs);
+        let (added, ignored) =
+            custom_roots.add_parsable_certificates(self.backend.ca_certs.iter().cloned());
         if ignored > 0 {
             tracing::warn!(
                 "Ignored {} certificates in provided CA certificate.",
@@ -157,7 +171,7 @@ impl hyper::service::Service<Uri> for BackendConnector {
         };
 
         Box::pin(async move {
-            let tcp = connect_fut.await?;
+            let tcp = connect_fut.await?.into_inner();
 
             let remote_addr = tcp.peer_addr()?;
             let metadata = ConnMetadata {
@@ -191,11 +205,13 @@ impl hyper::service::Service<Uri> for BackendConnector {
                     .or_else(|| backend.uri.host())
                     .ok_or(Error::TlsInvalidHost)?;
 
-                let dnsname = ServerName::try_from(cert_host).map_err(|_| {
-                    let err_msg = format!("Invalid DNS name: {}", cert_host);
-                    tracing::error!("{}", err_msg);
-                    Error::TlsInvalidHost
-                })?;
+                let dnsname = ServerName::try_from(cert_host)
+                    .map_err(|_| {
+                        let err_msg = format!("Invalid DNS name: {}", cert_host);
+                        tracing::error!("{}", err_msg);
+                        Error::TlsInvalidHost
+                    })?
+                    .to_owned();
 
                 // Connect with proper validation
                 let tls = connector
@@ -243,7 +259,7 @@ impl hyper::service::Service<Uri> for BackendConnector {
                 Connection::Http(tcp, metadata)
             };
 
-            Ok(conn)
+            Ok(TokioIo::new(conn))
         })
     }
 }
@@ -353,7 +369,10 @@ pub fn send_request(
     let backend_name = backend_name.to_string();
     let backend_uri = backend.uri.to_string();
     async move {
-        let mut builder = Client::builder();
+        let mut builder = Client::builder(TokioExecutor::new());
+        builder
+            .timer(TokioTimer::new())
+            .pool_timer(TokioTimer::new());
 
         if req.version() == Version::HTTP_2 {
             builder.http2_only(true);
@@ -374,14 +393,32 @@ pub fn send_request(
                 .map_err(Error::FirstByteTimeout)?,
         }
         .map_err(|source| {
-            let err = Error::BackendConnectionError {
-                backend_name: backend_name.clone(),
-                uri: backend_uri.clone(),
+            let err = Error::from(HyperError::backend(
+                backend_name.clone(),
+                backend_uri.clone(),
                 source,
-            };
-            tracing::error!("{}", err);
+            ));
+            // Record as an error value, so that subscribers report the full source chain.
+            tracing::error!(error = &err as &(dyn std::error::Error + 'static));
             err
         })?;
+
+        // Upstream hyper only stores non-canonical HTTP/1 reason phrases. Restore
+        // canonical phrases here so the hostcall can read the received value from
+        // extensions, without inventing phrases for HTTP/2 or guest-created responses.
+        if matches!(
+            basic_response.version(),
+            Version::HTTP_10 | Version::HTTP_11
+        ) && basic_response
+            .extensions()
+            .get::<hyper::ext::ReasonPhrase>()
+            .is_none()
+            && let Some(phrase) = basic_response.status().canonical_reason()
+        {
+            basic_response
+                .extensions_mut()
+                .insert(hyper::ext::ReasonPhrase::from_static(phrase.as_bytes()));
+        }
 
         if let Some(md) = basic_response.extensions_mut().get_mut::<ConnMetadata>() {
             // This is used later to create similar behaviour between Compute and Viceroy.
@@ -395,8 +432,7 @@ pub fn send_request(
                 .map(|x| GZIP_VALUES.contains(x))
                 .unwrap_or(false)
         {
-            let mut decompressing_response =
-                basic_response.map(Chunk::compressed_body).map(Body::from);
+            let mut decompressing_response = basic_response.map(Body::compressed_body);
 
             decompressing_response
                 .headers_mut()
@@ -438,9 +474,9 @@ pub struct SelectTarget {
 
 // Boilerplate forwarding implementations for `Connection`:
 
-impl hyper::client::connect::Connection for Connection {
-    fn connected(&self) -> hyper::client::connect::Connected {
-        hyper::client::connect::Connected::new().extra(self.metadata().clone())
+impl HyperConnection for Connection {
+    fn connected(&self) -> Connected {
+        Connected::new().extra(self.metadata().clone())
     }
 }
 
