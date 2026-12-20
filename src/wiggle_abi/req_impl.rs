@@ -2,7 +2,7 @@
 use std::net::IpAddr;
 
 use super::SecretStoreError;
-use super::types::SendErrorDetail;
+use super::types::{SendErrorDetail, SendErrorDetailMask, SendErrorDetailTag};
 use crate::cache::CacheOverride;
 use crate::config::ClientCertInfo;
 use crate::secret_store::SecretLookup;
@@ -921,11 +921,18 @@ impl FastlyHttpReq for Sandbox {
         req_handle: RequestHandle,
         body_handle: BodyHandle,
         backend_bytes: GuestPtr<str>,
-        _error_detail: GuestPtr<SendErrorDetail>,
+        error_detail: GuestPtr<SendErrorDetail>,
     ) -> Result<(ResponseHandle, BodyHandle), Error> {
-        // This initial implementation ignores the error detail field
-        self.send(memory, req_handle, body_handle, backend_bytes)
+        match self
+            .send(memory, req_handle, body_handle, backend_bytes)
             .await
+        {
+            Ok(handles) => Ok(handles),
+            Err(err) => {
+                write_send_error_detail(memory, error_detail, &err)?;
+                Err(err)
+            }
+        }
     }
 
     async fn send_v3(
@@ -1117,10 +1124,15 @@ impl FastlyHttpReq for Sandbox {
         &mut self,
         memory: &mut GuestMemory<'_>,
         pending_req_handle: PendingRequestHandle,
-        _error_detail: GuestPtr<SendErrorDetail>,
+        error_detail: GuestPtr<SendErrorDetail>,
     ) -> Result<(u32, ResponseHandle, BodyHandle), Error> {
-        // This initial implementation ignores the error detail field
-        self.pending_req_poll(memory, pending_req_handle).await
+        match self.pending_req_poll(memory, pending_req_handle).await {
+            Ok(done) => Ok(done),
+            Err(err) => {
+                write_send_error_detail(memory, error_detail, &err)?;
+                Err(err)
+            }
+        }
     }
 
     async fn pending_req_wait(
@@ -1139,10 +1151,15 @@ impl FastlyHttpReq for Sandbox {
         &mut self,
         memory: &mut GuestMemory<'_>,
         pending_req_handle: PendingRequestHandle,
-        _error_detail: GuestPtr<SendErrorDetail>,
+        error_detail: GuestPtr<SendErrorDetail>,
     ) -> Result<(ResponseHandle, BodyHandle), Error> {
-        // This initial implementation ignores the error detail field
-        self.pending_req_wait(memory, pending_req_handle).await
+        match self.pending_req_wait(memory, pending_req_handle).await {
+            Ok(handles) => Ok(handles),
+            Err(err) => {
+                write_send_error_detail(memory, error_detail, &err)?;
+                Err(err)
+            }
+        }
     }
 
     // First element of return tuple is the "done index"
@@ -1320,6 +1337,30 @@ impl FastlyHttpReq for Sandbox {
             msg: "on_behalf_of is not supported in Viceroy",
         })
     }
+}
+
+/// Writes the `send-error-detail` for a failed send. Only a first byte timeout gets one so far;
+/// other errors leave the guest's struct as it was.
+fn write_send_error_detail(
+    memory: &mut GuestMemory<'_>,
+    ptr: GuestPtr<SendErrorDetail>,
+    err: &Error,
+) -> Result<(), Error> {
+    if let Error::FirstByteTimeout(_) = err {
+        memory.write(
+            ptr,
+            SendErrorDetail {
+                tag: SendErrorDetailTag::HttpResponseTimeout,
+                mask: SendErrorDetailMask::empty(),
+                dns_error_rcode: 0,
+                dns_error_info_code: 0,
+                tls_alert_id: 0,
+                h2_error_frame: 0,
+                h2_error_code: 0,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 fn try_ip_from_bytes<const N: usize>(bytes: Option<&[u8]>) -> Result<IpAddr, Error>

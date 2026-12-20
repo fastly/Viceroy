@@ -66,6 +66,19 @@ impl TrappableError {
     }
 }
 
+impl TrappableErrorWithDetail {
+    /// The error for a failed send, with the `send-error-detail` that says why, where Viceroy knows.
+    pub fn from_send_error(err: crate::error::Error) -> Self {
+        let detail = match &err {
+            crate::error::Error::FirstByteTimeout(_) => {
+                Some(http_req::SendErrorDetail::HttpResponseTimeout)
+            }
+            _ => None,
+        };
+        TrappableError::from(err).map(|error| http_req::ErrorWithDetail { detail, error })
+    }
+}
+
 /// A Wasmtime error, such as a trap from a nested call, traps.
 impl<E> From<wasmtime::Error> for Trappable<E> {
     fn from(err: wasmtime::Error) -> Self {
