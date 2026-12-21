@@ -1347,17 +1347,17 @@ fn write_send_error_detail(
     err: &Error,
 ) -> Result<(), Error> {
     if let Error::FirstByteTimeout(_) = err {
+        // Write only `tag` and `mask`. The guest's mask says which later fields it understands
+        // (see `$send_error_detail_mask` in typenames.witx); an older guest may not have room for
+        // them, so a full-struct write can run past its buffer. This error sets no optional
+        // fields, so the output mask stays empty.
         memory.write(
-            ptr,
-            SendErrorDetail {
-                tag: SendErrorDetailTag::HttpResponseTimeout,
-                mask: SendErrorDetailMask::empty(),
-                dns_error_rcode: 0,
-                dns_error_info_code: 0,
-                tls_alert_id: 0,
-                h2_error_frame: 0,
-                h2_error_code: 0,
-            },
+            ptr.cast::<SendErrorDetailTag>(),
+            SendErrorDetailTag::HttpResponseTimeout,
+        )?;
+        memory.write(
+            ptr.cast::<SendErrorDetailMask>().add(1)?,
+            SendErrorDetailMask::empty(),
         )?;
     }
     Ok(())
