@@ -118,8 +118,7 @@ impl http_req::Host for ComponentCtx {
             .take_pending_request(h.into())?
             .recv()
             .await
-            .map_err(TrappableError::from)
-            .map_err(TrappableError::with_empty_detail)?;
+            .map_err(TrappableErrorWithDetail::from_send_error)?;
         let (resp_handle, body_handle) = self.sandbox_mut().insert_response(pending_req);
         Ok((resp_handle.into(), body_handle.into()))
     }

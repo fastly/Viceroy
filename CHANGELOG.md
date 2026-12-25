@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Report `http-response-timeout` as the send error detail when a backend first byte timeout fires, instead of an empty error.
+
 - Support loading wasm from bytes and improve import trap behavior ([#797](https://github.com/fastly/Viceroy/pull/797))
 
 - Update to Wasmtime 48.

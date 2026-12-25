@@ -86,12 +86,10 @@ pub(crate) async fn send(
         .map_err(TrappableError::with_empty_detail)?;
 
     // synchronously send the request
-    // This initial implementation ignores the error detail field
     let tls_config = sandbox.tls_config();
     let resp = upstream::send_request(req, backend, backend_name, tls_config)
         .await
-        .map_err(TrappableError::from)
-        .map_err(TrappableError::with_empty_detail)?;
+        .map_err(TrappableErrorWithDetail::from_send_error)?;
     let (resp_handle, body_handle) = sandbox.insert_response(resp);
     Ok((resp_handle.into(), body_handle.into()))
 }
